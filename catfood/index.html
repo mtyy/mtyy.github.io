@@ -207,6 +207,92 @@
   .audit-box.a-b-caveat     { border-left-color: var(--mid); }
   .audit-box.a-b-overvalued { border-left-color: #ea580c; }
   .audit-box.a-b-skip       { border-left-color: var(--bad); }
+
+  .mobile-filter-toggle { display: none; }
+  .m-lbl { display: none; }
+
+  @media (max-width: 768px) {
+    .wrap { padding: 8px 10px 32px; }
+    header { gap: 6px; padding-bottom: 8px; margin-bottom: 8px; }
+    h1 { font-size: 16px; }
+    .subtitle { font-size: 11px; }
+    .controls { padding: 8px 10px; gap: 8px; }
+    .ctrl-row { gap: 6px; }
+    .ctrl-label { display: none; }
+    .seg { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+    .seg::-webkit-scrollbar { display: none; }
+    .seg button { padding: 6px 10px; white-space: nowrap; font-size: 12px; }
+    .mobile-filter-toggle {
+      display: inline-flex; align-items: center; gap: 5px;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+      border-radius: 5px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .secondary-filters { display: none; width: 100%; }
+    .secondary-filters.open { display: flex; }
+    .secondary-filters input[type="text"] { min-width: 0; flex: 1 1 100%; height: 34px; font-size: 14px; }
+    .secondary-filters select { flex: 1 1 46%; height: 34px; font-size: 13px; }
+    .secondary-filters input[type="number"] { height: 32px; font-size: 13px; }
+    .stats-bar { font-size: 11px; gap: 4px; }
+    .legend { flex-wrap: wrap; gap: 6px; }
+
+    .table-wrap { background: transparent; border: 0; overflow: visible; }
+    table, tbody { display: block; width: 100%; }
+    thead { display: none; }
+
+    tr.main-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      grid-template-areas:
+        "prod scores"
+        "macros price"
+        "avail avail";
+      gap: 6px 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      margin-bottom: 8px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+    }
+    tr.main-row:hover { background: var(--surface); }
+    tr.main-row td { display: block; border: 0; padding: 0; }
+    tr.main-row td.col-rank { display: none; }
+    tr.main-row td.col-prod { grid-area: prod; min-width: 0; }
+    tr.main-row td.col-fit { grid-area: scores; align-self: start; justify-self: end; text-align: right; }
+    tr.main-row td.col-val { display: none; }
+    tr.main-row td.col-macros { grid-area: macros; }
+    tr.main-row td.col-minerals { display: none; }
+    tr.main-row td.col-price { grid-area: price; text-align: right; align-self: end; }
+    tr.main-row td.col-avail {
+      grid-area: avail;
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    }
+    .prod-cell { min-width: 0; gap: 8px; align-items: flex-start; }
+    .thumb-box { width: 46px; height: 46px; flex: 0 0 46px; }
+    .brand-name { font-size: 13px; }
+    .prod-name { font-size: 12px; }
+    .m-lbl { display: inline; font-size: 10px; color: var(--muted); font-weight: 600; }
+    .mobile-val-inline { display: inline-flex; margin-top: 3px; }
+    .macro-bar { width: 100%; max-width: 220px; height: 6px; }
+    .links-list { margin-top: 0; max-width: none; }
+    .link-chip { padding: 3px 7px; font-size: 11px; }
+
+    tr.detail-row.open {
+      display: block;
+      margin: -4px 0 10px;
+      border: 1px solid var(--border);
+      border-top: 0;
+      border-radius: 0 0 10px 10px;
+      overflow: hidden;
+    }
+    tr.detail-row td { display: block; padding: 10px; }
+  }
+  @media (min-width: 769px) {
+    .mobile-val-inline { display: none; }
+    .mobile-rank-prefix { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -247,9 +333,10 @@
         <button data-val="protein">Highest Protein</button>
         <button data-val="carbs">Lowest Carbs</button>
       </div>
+      <button class="mobile-filter-toggle" id="mobileFilterBtn">Filters ▾</button>
     </div>
 
-    <div class="ctrl-row">
+    <div class="ctrl-row secondary-filters" id="secondaryFilters">
       <input type="text" id="searchInput" placeholder="Search brand, name, ingredients, store...">
       <select id="availFilter">
         <option value="all">Availability: All</option>
@@ -591,23 +678,24 @@ function render() {
 
     html.push(`
       <tr class="main-row" data-id="${item.id}">
-        <td class="rank-num">${idx + 1}</td>
-        <td>
+        <td class="rank-num col-rank">${idx + 1}</td>
+        <td class="col-prod">
           <div class="prod-cell">
             <div class="thumb-box">${thumbHtml}</div>
-            <div>
-              <div><span class="brand-name">${item.brand}</span> <span class="prod-name">${item.name}</span>${auditBadgeHtml}</div>
+            <div style="min-width:0;">
+              <div><span class="mobile-rank-prefix sub">#${idx + 1} </span><span class="brand-name">${item.brand}</span> <span class="prod-name">${item.name}</span>${auditBadgeHtml}</div>
               <div class="badges">${badges}</div>
             </div>
           </div>
         </td>
-        <td title="${item._breakdown.join(' | ')}">
-          <span class="score-pill ${scoreClass(item._score)}">${item._score}</span>
+        <td class="col-fit" title="${item._breakdown.join(' | ')}">
+          <div><span class="m-lbl">Fit </span><span class="score-pill ${scoreClass(item._score)}">${item._score}</span></div>
+          <div class="mobile-val-inline"><span class="m-lbl">Val&nbsp;</span><span class="score-pill ${scoreClass(item._value)}">${item._value}</span></div>
         </td>
-        <td>
+        <td class="col-val">
           <span class="score-pill ${scoreClass(item._value)}">${item._value}</span>
         </td>
-        <td>
+        <td class="col-macros">
           <div class="macro-bar" title="P ${p ?? '?'}% · F ${f ?? '?'}% · C ${c ?? '?'}% · Ash ${ash ?? '?'}%">
             <div class="m-p" style="width:${((p||0)/tot*100).toFixed(1)}%"></div>
             <div class="m-f" style="width:${((f||0)/tot*100).toFixed(1)}%"></div>
@@ -617,15 +705,15 @@ function render() {
           <div class="mono">P <b>${p ?? "–"}</b> · F ${f ?? "–"} · C ${c ?? "–"} · Ash ${ash ?? "–"}${state.dmMode && item.m_est ? "*" : ""}</div>
           ${!state.dmMode && item.m !== null ? `<div class="sub">Moisture ${item.m}%</div>` : ""}
         </td>
-        <td class="mono">
+        <td class="mono col-minerals">
           <div>${item.ca_p !== null ? "Ca:P " + item.ca_p : "<span class='sub'>Ca:P –</span>"}</div>
           <div class="sub">${item.taur !== null ? Math.round(item.taur) + " mg taur." : "taur. –"}</div>
         </td>
-        <td class="mono">
+        <td class="mono col-price">
           <div><b>${item.eur_kg !== null ? "€" + item.eur_kg.toFixed(2) : "–"}</b>/kg</div>
           <div class="sub">€${item.eur !== null ? item.eur.toFixed(2) : "–"} / ${item.ref_g >= 1000 ? (item.ref_g/1000) + "kg" : item.ref_g + "g"}</div>
         </td>
-        <td>
+        <td class="col-avail">
           <span class="tier-badge ${tMeta.cls}">${tMeta.label}</span>
           <div class="links-list">${buildProviderLinks(item)}</div>
         </td>
@@ -698,6 +786,12 @@ document.getElementById("themeToggle").addEventListener("click", e => {
   const dark = document.documentElement.getAttribute("data-theme") === "dark";
   document.documentElement.setAttribute("data-theme", dark ? "" : "dark");
   e.currentTarget.textContent = dark ? "Dark" : "Light";
+});
+
+document.getElementById("mobileFilterBtn").addEventListener("click", e => {
+  const panel = document.getElementById("secondaryFilters");
+  const open = panel.classList.toggle("open");
+  e.currentTarget.textContent = open ? "Filters ▴" : "Filters ▾";
 });
 
 document.getElementById("resetBtn").addEventListener("click", () => {
