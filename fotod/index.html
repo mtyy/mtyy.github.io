@@ -314,13 +314,26 @@
       user-select: none;
     }
 
+    .lb-img-thumb {
+      opacity: 0;
+      visibility: hidden;
+    }
+
+    .lb-img-thumb.ready {
+      opacity: 1;
+      visibility: visible;
+    }
+
     .lb-img-full {
       opacity: 0;
-      transition: opacity 120ms ease;
+      visibility: hidden;
+      transition: none;
     }
 
     .lb-img-full.ready {
       opacity: 1;
+      visibility: visible;
+      transition: opacity 120ms ease;
     }
 
     /* Chrome controls */
@@ -343,6 +356,56 @@
       gap: 6px;
     }
 
+    .lb-zoom-pill {
+      display: inline-flex;
+      align-items: center;
+      height: 40px;
+      border-radius: 999px;
+      background: rgba(20, 20, 20, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      overflow: hidden;
+    }
+
+    .lb-pill-btn {
+      width: 38px;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: rgba(255, 255, 255, 0.85);
+      transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+    }
+
+    .lb-pill-btn[hidden] {
+      display: none;
+    }
+
+    .lb-pill-btn + .lb-pill-btn {
+      border-left: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .lb-pill-btn:hover:not(:disabled) {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .lb-pill-btn:disabled {
+      opacity: 0.28;
+      cursor: default;
+    }
+
+    .lb-pill-btn svg {
+      width: 17px;
+      height: 17px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.65;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
     .lb-btn {
       width: 40px;
       height: 40px;
@@ -358,7 +421,7 @@
       transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
     }
 
-    .lb-btn:hover {
+    .lb-btn:hover:not(:disabled) {
       color: #ffffff;
       background: rgba(34, 34, 34, 0.85);
       border-color: rgba(255, 255, 255, 0.22);
@@ -398,6 +461,12 @@
     }
 
     @media (max-width: 639px) {
+      .lb-zoom-pill {
+        height: 38px;
+      }
+      .lb-pill-btn {
+        width: 36px;
+      }
       .lb-btn {
         width: 38px;
         height: 38px;
@@ -441,15 +510,17 @@
     </div>
 
     <div class="lb-topbar lb-chrome">
-      <button class="lb-btn" id="btn-zoom-out" type="button" aria-label="Zoom out">
-        <svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      </button>
-      <button class="lb-btn" id="btn-zoom-reset" type="button" aria-label="Reset zoom" hidden>
-        <svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-      </button>
-      <button class="lb-btn" id="btn-zoom-in" type="button" aria-label="Zoom in">
-        <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      </button>
+      <div class="lb-zoom-pill" role="group" aria-label="Zoom controls">
+        <button class="lb-pill-btn" id="btn-zoom-out" type="button" aria-label="Zoom out">
+          <svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <button class="lb-pill-btn" id="btn-zoom-reset" type="button" aria-label="Reset zoom" hidden>
+          <svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
+        <button class="lb-pill-btn" id="btn-zoom-in" type="button" aria-label="Zoom in">
+          <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+      </div>
       <button class="lb-btn" id="btn-download" type="button" aria-label="Download original">
         <svg viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 11 12 16 17 11"/><path d="M5 20h14"/></svg>
       </button>
@@ -688,11 +759,13 @@
 
       // ---------- Auth UI ----------
       function setAuthBusy(busy) {
+        if (!authView || !authView.isConnected) return;
         pwInput.classList.toggle("is-busy", busy);
         pwInput.readOnly = busy;
       }
 
       function showAuthError(msg) {
+        if (!authView || !authView.isConnected) return;
         pwInput.classList.remove("is-error");
         authForm.classList.remove("shake");
         void pwInput.offsetWidth;
@@ -703,13 +776,25 @@
       }
 
       function clearAuthError() {
+        if (!authView || !authView.isConnected) return;
         pwInput.classList.remove("is-error");
         authError.textContent = "";
         authError.classList.remove("visible");
       }
 
+      function teardownAuthView() {
+        if (pwInput && pwInput.isConnected) {
+          pwInput.blur();
+          pwInput.value = "";
+        }
+        if (authView && authView.isConnected) {
+          authView.hidden = true;
+          authView.remove();
+        }
+      }
+
       function enterGallery() {
-        authView.hidden = true;
+        teardownAuthView();
         galleryView.hidden = false;
         renderAlbumBar();
 
@@ -738,7 +823,6 @@
         setAuthBusy(true);
         try {
           await tryUnlock(pw);
-          pwInput.value = "";
           enterGallery();
         } catch (err) {
           setAuthBusy(false);
@@ -1105,6 +1189,43 @@
         btnNext.disabled = state.activePhotoIndex < 0 || state.activePhotoIndex >= total - 1;
       }
 
+      function syncNaturalAspect(imgEl) {
+        if (imgEl.naturalWidth && imgEl.naturalHeight) {
+          const natAspect = imgEl.naturalWidth / imgEl.naturalHeight;
+          if (Math.abs(natAspect - view.aspect) > 0.01) {
+            view.aspect = natAspect;
+            computeBaseSize();
+            const clamped = clampPan(view.tx, view.ty, view.scale);
+            view.tx = clamped.tx;
+            view.ty = clamped.ty;
+            applyTransform(false);
+          }
+        }
+      }
+
+      async function decodeAndRevealImage(imgEl, url, reqId, { onBeforeReveal, shouldCancel } = {}) {
+        imgEl.src = url;
+        if (imgEl.decode) {
+          try {
+            await imgEl.decode();
+          } catch {
+            if (state.lbReqId !== reqId || !imgEl.complete || !imgEl.naturalWidth) {
+              return false;
+            }
+          }
+        } else if (!imgEl.complete) {
+          await new Promise((resolve) => {
+            imgEl.addEventListener("load", resolve, { once: true });
+            imgEl.addEventListener("error", resolve, { once: true });
+          });
+        }
+        if (state.lbReqId !== reqId || !imgEl.naturalWidth) return false;
+        if (shouldCancel && shouldCancel()) return false;
+        if (onBeforeReveal) onBeforeReveal(imgEl);
+        imgEl.classList.add("ready");
+        return true;
+      }
+
       async function showCurrentPhoto() {
         const album = getCurrentAlbum();
         if (!album) return;
@@ -1119,29 +1240,37 @@
 
         lbFull.classList.remove("ready");
         lbFull.removeAttribute("src");
-        lbThumb.removeAttribute("src");
+
+        const cachedThumb = state.thumbUrls.get(photo.id);
+        if (cachedThumb) {
+          if (lbThumb.getAttribute("src") === cachedThumb && lbThumb.complete && lbThumb.naturalWidth) {
+            lbThumb.classList.add("ready");
+          } else {
+            lbThumb.classList.remove("ready");
+            decodeAndRevealImage(lbThumb, cachedThumb, reqId, {
+              shouldCancel: () => lbFull.classList.contains("ready")
+            });
+          }
+        } else {
+          lbThumb.classList.remove("ready");
+          lbThumb.removeAttribute("src");
+          getThumbUrl(photo, album)
+            .then((thumbUrl) => {
+              if (state.lbReqId !== reqId || lbFull.classList.contains("ready")) return;
+              return decodeAndRevealImage(lbThumb, thumbUrl, reqId, {
+                shouldCancel: () => lbFull.classList.contains("ready")
+              });
+            })
+            .catch(() => {});
+        }
 
         const cachedFull = touchFullCache(photo.id);
         if (cachedFull) {
           lbProgress.classList.remove("active");
-          lbFull.src = cachedFull.url;
-          lbFull.classList.add("ready");
+          await decodeAndRevealImage(lbFull, cachedFull.url, reqId, {
+            onBeforeReveal: syncNaturalAspect
+          });
           return;
-        }
-
-        // Show already-decrypted thumbnail immediately if present
-        const cachedThumb = state.thumbUrls.get(photo.id);
-        if (cachedThumb) {
-          lbThumb.src = cachedThumb;
-        } else {
-          getThumbUrl(photo, album)
-            .then((thumbUrl) => {
-              if (state.lbReqId !== reqId) return;
-              if (!lbFull.classList.contains("ready")) {
-                lbThumb.src = thumbUrl;
-              }
-            })
-            .catch(() => {});
         }
 
         lbProgress.classList.add("active");
@@ -1149,27 +1278,9 @@
           const entry = await getFullRes(photo, album);
           if (state.lbReqId !== reqId) return;
 
-          const preloader = new Image();
-          preloader.src = entry.url;
-          if (preloader.decode) {
-            await preloader.decode().catch(() => {});
-          }
-          if (state.lbReqId !== reqId) return;
-
-          if (preloader.naturalWidth && preloader.naturalHeight) {
-            const natAspect = preloader.naturalWidth / preloader.naturalHeight;
-            if (Math.abs(natAspect - view.aspect) > 0.01) {
-              view.aspect = natAspect;
-              computeBaseSize();
-              const clamped = clampPan(view.tx, view.ty, view.scale);
-              view.tx = clamped.tx;
-              view.ty = clamped.ty;
-              applyTransform(false);
-            }
-          }
-
-          lbFull.src = entry.url;
-          lbFull.classList.add("ready");
+          await decodeAndRevealImage(lbFull, entry.url, reqId, {
+            onBeforeReveal: syncNaturalAspect
+          });
         } catch {
           // Ignore error silently if navigated away
         } finally {
@@ -1201,6 +1312,8 @@
         state.activePhotoIndex = -1;
         lightbox.hidden = true;
         lbProgress.classList.remove("active");
+        lbFull.classList.remove("ready");
+        lbThumb.classList.remove("ready");
         lbFull.removeAttribute("src");
         lbThumb.removeAttribute("src");
         document.body.style.overflow = "";
