@@ -1470,6 +1470,25 @@
         return true;
       }
 
+      let lbProgressTimer = null;
+
+      function showProgressDelayed(delayMs = 3000) {
+        clearTimeout(lbProgressTimer);
+        lbProgress.classList.remove("active");
+        lbProgressTimer = setTimeout(() => {
+          lbProgressTimer = null;
+          if (!lightbox.hidden) {
+            lbProgress.classList.add("active");
+          }
+        }, delayMs);
+      }
+
+      function hideProgress() {
+        clearTimeout(lbProgressTimer);
+        lbProgressTimer = null;
+        lbProgress.classList.remove("active");
+      }
+
       async function showCurrentPhoto({ keepNeighbor = false } = {}) {
         const album = getCurrentAlbum();
         if (!album) return;
@@ -1479,6 +1498,7 @@
         if (!keepNeighbor) {
           resetNeighbor();
         }
+        hideProgress();
         const reqId = ++state.lbReqId;
         const clearHandoffNeighbor = () => {
           if (keepNeighbor && state.lbReqId === reqId && !lbNeighbor.hidden) {
@@ -1532,16 +1552,19 @@
         const cachedFull = touchFullCache(photo.id);
         if (cachedFull) {
           if (!lbInfo.hidden) renderInfoPanel();
-          lbProgress.classList.remove("active");
+          showProgressDelayed(3000);
           await decodeAndRevealImage(lbFull, cachedFull.url, reqId, {
             onBeforeReveal: syncNaturalAspect
           });
-          clearHandoffNeighbor();
-          if (state.lbReqId === reqId && !lbInfo.hidden) renderInfoPanel();
+          if (state.lbReqId === reqId) {
+            hideProgress();
+            clearHandoffNeighbor();
+            if (!lbInfo.hidden) renderInfoPanel();
+          }
           return;
         }
 
-        lbProgress.classList.add("active");
+        showProgressDelayed(3000);
         const fullPromise = getFullRes(photo, album);
         if (!lbInfo.hidden) renderInfoPanel();
         try {
@@ -1560,7 +1583,7 @@
         } finally {
           if (state.lbReqId === reqId) {
             clearHandoffNeighbor();
-            lbProgress.classList.remove("active");
+            hideProgress();
           }
         }
       }
@@ -1592,7 +1615,7 @@
         state.activePhotoIndex = -1;
         setInfoOpen(false);
         lightbox.hidden = true;
-        lbProgress.classList.remove("active");
+        hideProgress();
         lbFull.classList.remove("ready");
         lbThumb.classList.remove("ready");
         lbFull.removeAttribute("src");
@@ -1727,7 +1750,7 @@
         if (!photo) return;
 
         btnDownload.disabled = true;
-        lbProgress.classList.add("active");
+        showProgressDelayed(3000);
         try {
           const entry = await getFullRes(photo, album);
           const a = document.createElement("a");
@@ -1739,7 +1762,7 @@
         } finally {
           btnDownload.disabled = false;
           if (lbFull.classList.contains("ready")) {
-            lbProgress.classList.remove("active");
+            hideProgress();
           }
         }
       });
@@ -1903,8 +1926,7 @@
         lbNeighbor.style.height = size.h + "px";
         lbNeighbor.hidden = false;
 
-        const cachedFull = state.fullCache.get(adj.id);
-        const url = (cachedFull && cachedFull.url) || state.thumbUrls.get(adj.id);
+        const url = state.thumbUrls.get(adj.id);
         const shouldCancel = () => nReq !== neighborReqId || lbNeighbor.hidden;
 
         if (url) {
