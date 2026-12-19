@@ -607,7 +607,10 @@
         thumbUrls: new Map(),       // photoId -> objectURL
         thumbInflight: new Map(),   // photoId -> Promise<string>
         fullCache: new Map(),       // photoId -> { url, blob, mime, name, size, encoding, exif } (LRU order)
-        fullInflight: new Map(),    // photoId -> Promise<{ url, blob, mime, name, size, encoding, exif }>
+        fullInflight: new Map(),    // photoId -> { promise, controller }
+        predecodedFull: null,       // { photoId, url, img } (at most 1 pre-decoded +1 image)
+        navDir: 1,                  // +1 forward (default), -1 backward
+        preloadRunId: 0,
         albumAbort: null,
         thumbObserver: null,
         lbReqId: 0
@@ -1270,10 +1273,25 @@
           const oldestKey = state.fullCache.keys().next().value;
           const oldest = state.fullCache.get(oldestKey);
           state.fullCache.delete(oldestKey);
+          if (state.predecodedFull && state.predecodedFull.photoId === oldestKey) {
+            state.predecodedFull = null;
+          }
           if (oldest && oldest.url) {
             URL.revokeObjectURL(oldest.url);
           }
         }
+      }
+
+      function abortFullInflightExcept(keepPhotoId = null) {
+        for (const [photoId, rec] of state.fullInflight.entries()) {
+          if (photoId === keepPhotoId) continue;
+          state.fullInflight.delete(photoId);
+          rec.controller.abort();
+        }
+      }
+
+      function cancelPreload() {
+        state.preloadRunId++;
       }
 
       function getFullRes(photo, album) {
@@ -1281,15 +1299,22 @@
         if (cached) return Promise.resolve(cached);
 
         const inflight = state.fullInflight.get(photo.id);
-        if (inflight) return inflight;
+        if (inflight) return inflight.promise;
+
+        const controller = new AbortController();
+        const signal = controller.signal;
+        const rec = { promise: null, controller };
 
         const promise = (async () => {
           const res = await fetch(
-            DATA_BASE + "/full/" + encodeURIComponent(photo.id) + ".enc"
+            DATA_BASE + "/full/" + encodeURIComponent(photo.id) + ".enc",
+            { signal }
           );
           if (!res.ok) throw new Error("Full image fetch failed");
           const buf = await res.arrayBuffer();
+          if (signal.aborted) throw new DOMException("Aborted", "AbortError");
           const plain = await decryptBuffer(buf, album.aesKey);
+          if (signal.aborted) throw new DOMException("Aborted", "AbortError");
           const mime = photo.mime || "application/octet-stream";
           const blob = new Blob([plain], { type: mime });
           const url = URL.createObjectURL(blob);
@@ -1298,11 +1323,68 @@
           putFullCache(photo.id, entry);
           return entry;
         })().finally(() => {
-          state.fullInflight.delete(photo.id);
+          if (state.fullInflight.get(photo.id) === rec) {
+            state.fullInflight.delete(photo.id);
+          }
         });
 
-        state.fullInflight.set(photo.id, promise);
+        rec.promise = promise;
+        state.fullInflight.set(photo.id, rec);
         return promise;
+      }
+
+      async function schedulePreload(album, curIndex) {
+        const runId = ++state.preloadRunId;
+        if (!album || lightbox.hidden) return;
+        if (navigator.connection && navigator.connection.saveData) return;
+
+        const dir = state.navDir === -1 ? -1 : 1;
+        const targets = [];
+        for (const step of [1, 2]) {
+          const idx = curIndex + dir * step;
+          if (idx >= 0 && idx < album.photos.length) {
+            targets.push(idx);
+          }
+        }
+        if (!targets.length) {
+          const fallbackIdx = curIndex - dir;
+          if (fallbackIdx >= 0 && fallbackIdx < album.photos.length) {
+            targets.push(fallbackIdx);
+          }
+        }
+        if (!targets.length) return;
+
+        const isCurrent = () =>
+          state.preloadRunId === runId &&
+          !lightbox.hidden &&
+          state.activeAlbumId === album.id &&
+          state.activePhotoIndex === curIndex;
+
+        for (let i = 0; i < targets.length; i++) {
+          if (!isCurrent()) return;
+          const target = album.photos[targets[i]];
+          if (!target) continue;
+          try {
+            const entry = await getFullRes(target, album);
+            if (!isCurrent()) return;
+            if (i === 0) {
+              const alreadyDecoded =
+                state.predecodedFull &&
+                state.predecodedFull.photoId === target.id &&
+                state.predecodedFull.url === entry.url;
+              if (!alreadyDecoded) {
+                const img = await decodeImage(entry.url);
+                if (!isCurrent()) return;
+                if (img && state.fullCache.has(target.id)) {
+                  state.predecodedFull = { photoId: target.id, url: entry.url, img };
+                }
+              }
+            }
+          } catch {
+            // Aborted or failed; stop if superseded, otherwise continue queue
+            if (!isCurrent()) return;
+          }
+        }
       }
 
       // ---------- Lightbox Canvas, Zoom & Pan Engine ----------
@@ -1665,6 +1747,8 @@
 
         resetNeighbor();
         cancelViewAnim();
+        cancelPreload();
+        abortFullInflightExcept(photo.id);
         hideProgress();
         const reqId = ++state.lbReqId;
 
@@ -1688,6 +1772,27 @@
           if (adjPhoto && !state.thumbUrls.has(adjPhoto.id)) {
             getThumbUrl(adjPhoto, album).catch(() => {});
           }
+        }
+
+        const cachedFull = touchFullCache(photo.id);
+        if (
+          cachedFull &&
+          state.predecodedFull &&
+          state.predecodedFull.photoId === photo.id &&
+          state.predecodedFull.url === cachedFull.url &&
+          state.predecodedFull.img
+        ) {
+          const preImg = state.predecodedFull.img;
+          state.predecodedFull = null;
+          media.fullImg = preImg;
+          media.fullUrl = cachedFull.url;
+          media.fullReady = true;
+          syncNaturalAspect(preImg);
+          updateZoomUI();
+          renderFrame();
+          if (!lbInfo.hidden) renderInfoPanel();
+          schedulePreload(album, state.activePhotoIndex);
+          return;
         }
 
         if (carryThumb && carryThumb.img && carryThumb.img.naturalWidth) {
@@ -1733,7 +1838,6 @@
           }
         }
 
-        const cachedFull = touchFullCache(photo.id);
         if (cachedFull) {
           if (!lbInfo.hidden) renderInfoPanel();
           showProgressDelayed(3000);
@@ -1749,6 +1853,7 @@
               scheduleRender();
             }
             if (!lbInfo.hidden) renderInfoPanel();
+            schedulePreload(album, state.activePhotoIndex);
           }
           return;
         }
@@ -1772,6 +1877,7 @@
             scheduleRender();
           }
           if (!lbInfo.hidden) renderInfoPanel();
+          schedulePreload(album, state.activePhotoIndex);
         } catch {
           // Ignore error silently if navigated away
           if (state.lbReqId === reqId && !lbInfo.hidden) renderInfoPanel(true);
@@ -1787,6 +1893,12 @@
         if (!album || index < 0 || index >= album.photos.length) return;
 
         const wasHidden = lightbox.hidden;
+        const prevIndex = state.activePhotoIndex;
+        if (wasHidden) {
+          state.navDir = 1;
+        } else if (prevIndex !== -1 && prevIndex !== index) {
+          state.navDir = index > prevIndex ? 1 : -1;
+        }
         state.activePhotoIndex = index;
         lightbox.hidden = false;
         if (wasHidden) {
@@ -1810,6 +1922,9 @@
           renderRaf = 0;
         }
         resetNeighbor();
+        cancelPreload();
+        abortFullInflightExcept(null);
+        state.predecodedFull = null;
         touchState = null;
         state.lbReqId++;
         state.activePhotoIndex = -1;
