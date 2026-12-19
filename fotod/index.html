@@ -304,8 +304,11 @@
       left: 50%;
       top: 50%;
       transform-origin: center center;
-      will-change: transform;
       pointer-events: none;
+    }
+
+    .lb-neighbor {
+      will-change: transform;
     }
 
     .lb-neighbor[hidden] {
@@ -1364,10 +1367,12 @@
         baseW: 0,
         baseH: 0,
         scale: 1,
+        bakedScale: 1,
         tx: 0,
         ty: 0,
         aspect: 1.5
       };
+      let bakeZoomTimer = null;
 
       function fitToViewport(aspect) {
         const vw = window.innerWidth;
@@ -1380,11 +1385,14 @@
       }
 
       function computeBaseSize() {
+        clearTimeout(bakeZoomTimer);
+        bakeZoomTimer = null;
         const size = fitToViewport(view.aspect);
         view.baseW = size.w;
         view.baseH = size.h;
-        lbMedia.style.width = view.baseW + "px";
-        lbMedia.style.height = view.baseH + "px";
+        view.bakedScale = Math.max(1, view.scale);
+        lbMedia.style.width = (view.baseW * view.bakedScale) + "px";
+        lbMedia.style.height = (view.baseH * view.bakedScale) + "px";
       }
 
       function clampPan(tx, ty, scale) {
@@ -1400,10 +1408,30 @@
         };
       }
 
+      function bakeZoomScale() {
+        bakeZoomTimer = null;
+        if (lightbox.hidden) return;
+        const target = Math.max(1, view.scale);
+        if (Math.abs(target - view.bakedScale) < 0.001) return;
+        view.bakedScale = target;
+        lbMedia.style.transition = "none";
+        lbMedia.style.width = (view.baseW * view.bakedScale) + "px";
+        lbMedia.style.height = (view.baseH * view.bakedScale) + "px";
+        lbMedia.style.transform =
+          `translate3d(calc(-50% + ${view.tx.toFixed(2)}px), calc(-50% + ${view.ty.toFixed(2)}px), 0) scale(1)`;
+      }
+
       function applyTransform(animate = false) {
+        clearTimeout(bakeZoomTimer);
+        bakeZoomTimer = null;
+        const relScale = view.scale / (view.bakedScale || 1);
         lbMedia.style.transition = animate ? "transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)" : "none";
         lbMedia.style.transform =
-          `translate3d(calc(-50% + ${view.tx.toFixed(2)}px), calc(-50% + ${view.ty.toFixed(2)}px), 0) scale(${view.scale.toFixed(4)})`;
+          `translate3d(calc(-50% + ${view.tx.toFixed(2)}px), calc(-50% + ${view.ty.toFixed(2)}px), 0) scale(${relScale.toFixed(4)})`;
+
+        if (Math.abs(view.scale - view.bakedScale) >= 0.001) {
+          bakeZoomTimer = setTimeout(bakeZoomScale, animate ? 220 : 120);
+        }
 
         const zoomed = view.scale > 1.02;
         lbStage.classList.toggle("can-pan", zoomed);
@@ -1416,6 +1444,11 @@
         view.scale = 1;
         view.tx = 0;
         view.ty = 0;
+        if (!animate && view.bakedScale !== 1) {
+          view.bakedScale = 1;
+          lbMedia.style.width = view.baseW + "px";
+          lbMedia.style.height = view.baseH + "px";
+        }
         applyTransform(animate);
       }
 
