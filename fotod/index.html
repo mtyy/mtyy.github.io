@@ -351,6 +351,10 @@
       transition: opacity 120ms ease;
     }
 
+    .lb-img-full.pixelated {
+      image-rendering: pixelated;
+    }
+
     /* Chrome controls */
     .lb-chrome {
       transition: opacity 180ms ease;
@@ -1367,13 +1371,12 @@
       const view = {
         baseW: 0,
         baseH: 0,
+        boxScale: 1,
         scale: 1,
-        bakedScale: 1,
         tx: 0,
         ty: 0,
         aspect: 1.5
       };
-      let bakeZoomTimer = null;
 
       function fitToViewport(aspect) {
         const vw = window.innerWidth;
@@ -1385,36 +1388,34 @@
         return { w: vw, h: vw / a };
       }
 
-      function getNaturalWidth() {
-        if (lbFull.classList.contains("ready") && lbFull.naturalWidth) {
-          return lbFull.naturalWidth;
+      function getNaturalDims() {
+        if (lbFull.classList.contains("ready") && lbFull.naturalWidth && lbFull.naturalHeight) {
+          return { w: lbFull.naturalWidth, h: lbFull.naturalHeight };
         }
         const album = getCurrentAlbum();
         const photo = album && album.photos[state.activePhotoIndex];
-        return (photo && photo.w) || 0;
+        return { w: (photo && photo.w) || 0, h: (photo && photo.h) || 0 };
       }
 
       function getMaxZoom() {
-        const natW = getNaturalWidth();
+        const { w: natW } = getNaturalDims();
         if (!natW || !view.baseW) return MIN_MAX_ZOOM;
         return Math.max(MIN_MAX_ZOOM, Math.min(MAX_ZOOM_CAP, (natW / view.baseW) * 6));
       }
 
-      function getTargetBakedScale(scale) {
-        const natW = getNaturalWidth();
-        const cap = natW && view.baseW ? Math.max(2, (natW * 1.5) / view.baseW) : MIN_MAX_ZOOM;
-        return Math.max(1, Math.min(scale, cap));
-      }
-
       function computeBaseSize() {
-        clearTimeout(bakeZoomTimer);
-        bakeZoomTimer = null;
         const size = fitToViewport(view.aspect);
         view.baseW = size.w;
         view.baseH = size.h;
-        view.bakedScale = getTargetBakedScale(view.scale);
-        lbMedia.style.width = (view.baseW * view.bakedScale) + "px";
-        lbMedia.style.height = (view.baseH * view.bakedScale) + "px";
+        const { w: natW, h: natH } = getNaturalDims();
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        const maxTexPx = window.innerWidth < 640 ? 4096 : 6144;
+        const maxDim = Math.max(natW, natH);
+        const scaleDown = maxDim > maxTexPx ? maxTexPx / maxDim : 1;
+        const targetCssW = natW ? (natW * scaleDown) / dpr : view.baseW;
+        view.boxScale = view.baseW > 0 ? Math.max(1, targetCssW / view.baseW) : 1;
+        lbMedia.style.width = (view.baseW * view.boxScale) + "px";
+        lbMedia.style.height = (view.baseH * view.boxScale) + "px";
       }
 
       function clampPan(tx, ty, scale) {
@@ -1430,34 +1431,15 @@
         };
       }
 
-      function bakeZoomScale() {
-        bakeZoomTimer = null;
-        if (lightbox.hidden) return;
-        const target = getTargetBakedScale(view.scale);
-        if (Math.abs(target - view.bakedScale) < 0.001) return;
-        view.bakedScale = target;
-        const relScale = view.scale / target;
-        lbMedia.style.transition = "none";
-        lbMedia.style.width = (view.baseW * view.bakedScale) + "px";
-        lbMedia.style.height = (view.baseH * view.bakedScale) + "px";
-        lbMedia.style.transform =
-          `translate3d(calc(-50% + ${view.tx.toFixed(2)}px), calc(-50% + ${view.ty.toFixed(2)}px), 0) scale(${relScale.toFixed(4)})`;
-      }
-
       function applyTransform(animate = false) {
-        clearTimeout(bakeZoomTimer);
-        bakeZoomTimer = null;
-        const relScale = view.scale / (view.bakedScale || 1);
+        const relScale = view.scale / (view.boxScale || 1);
         lbMedia.style.transition = animate ? "transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)" : "none";
         lbMedia.style.transform =
-          `translate3d(calc(-50% + ${view.tx.toFixed(2)}px), calc(-50% + ${view.ty.toFixed(2)}px), 0) scale(${relScale.toFixed(4)})`;
-
-        if (Math.abs(getTargetBakedScale(view.scale) - view.bakedScale) >= 0.001) {
-          bakeZoomTimer = setTimeout(bakeZoomScale, animate ? 220 : 120);
-        }
+          `translate3d(calc(-50% + ${view.tx.toFixed(2)}px), calc(-50% + ${view.ty.toFixed(2)}px), 0) scale(${relScale.toFixed(5)})`;
 
         const maxZoom = getMaxZoom();
         const zoomed = view.scale > 1.02;
+        lbFull.classList.toggle("pixelated", view.scale > (view.boxScale || 1) * 1.05);
         lbStage.classList.toggle("can-pan", zoomed);
         btnZoomReset.hidden = view.scale <= 1.001;
         btnZoomOut.disabled = view.scale <= MIN_ZOOM + 0.01;
@@ -1468,11 +1450,6 @@
         view.scale = 1;
         view.tx = 0;
         view.ty = 0;
-        if (!animate && view.bakedScale !== 1) {
-          view.bakedScale = 1;
-          lbMedia.style.width = view.baseW + "px";
-          lbMedia.style.height = view.baseH + "px";
-        }
         applyTransform(animate);
       }
 
