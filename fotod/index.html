@@ -298,62 +298,13 @@
       cursor: grabbing;
     }
 
-    .lb-media {
-      position: absolute;
-      pointer-events: none;
-    }
-
-    .lb-neighbor {
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      transform-origin: center center;
-      will-change: transform;
-      pointer-events: none;
-    }
-
-    .lb-neighbor[hidden] {
-      display: none;
-    }
-
-    .lb-media img,
-    .lb-img-neighbor {
+    .lb-canvas {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
-      object-fit: contain;
       display: block;
-      -webkit-user-drag: none;
-      user-select: none;
-    }
-
-    .lb-img-thumb,
-    .lb-img-neighbor {
-      opacity: 0;
-      visibility: hidden;
-    }
-
-    .lb-img-thumb.ready,
-    .lb-img-neighbor.ready {
-      opacity: 1;
-      visibility: visible;
-    }
-
-    .lb-img-full {
-      opacity: 0;
-      visibility: hidden;
-      transition: none;
-    }
-
-    .lb-img-full.ready {
-      opacity: 1;
-      visibility: visible;
-      transition: opacity 120ms ease;
-    }
-
-    .lb-img-full.pixelated {
-      image-rendering: pixelated;
+      pointer-events: none;
     }
 
     /* Chrome controls */
@@ -592,13 +543,7 @@
     <div class="lb-progress" id="lb-progress"></div>
 
     <div class="lb-stage" id="lb-stage">
-      <div class="lb-media" id="lb-media">
-        <img class="lb-img-thumb" id="lb-thumb" alt="">
-        <img class="lb-img-full" id="lb-full" alt="">
-      </div>
-      <div class="lb-neighbor" id="lb-neighbor" hidden>
-        <img class="lb-img-neighbor" id="lb-neighbor-img" alt="">
-      </div>
+      <canvas class="lb-canvas" id="lb-canvas"></canvas>
     </div>
 
     <div class="lb-topbar lb-chrome">
@@ -687,11 +632,8 @@
       const lightbox = document.getElementById("lightbox");
       const lbProgress = document.getElementById("lb-progress");
       const lbStage = document.getElementById("lb-stage");
-      const lbMedia = document.getElementById("lb-media");
-      const lbThumb = document.getElementById("lb-thumb");
-      const lbFull = document.getElementById("lb-full");
-      const lbNeighbor = document.getElementById("lb-neighbor");
-      const lbNeighborImg = document.getElementById("lb-neighbor-img");
+      const lbCanvas = document.getElementById("lb-canvas");
+      const lbCtx = lbCanvas.getContext("2d", { alpha: false });
 
       const btnZoomOut = document.getElementById("btn-zoom-out");
       const btnZoomReset = document.getElementById("btn-zoom-reset");
@@ -1261,8 +1203,9 @@
           return;
         }
 
-        const w = (lbFull.classList.contains("ready") && lbFull.naturalWidth) || photo.w || 0;
-        const h = (lbFull.classList.contains("ready") && lbFull.naturalHeight) || photo.h || 0;
+        const fullReady = Boolean(media.fullReady && media.fullImg);
+        const w = (fullReady && media.fullImg.naturalWidth) || photo.w || 0;
+        const h = (fullReady && media.fullImg.naturalHeight) || photo.h || 0;
         const mp = w && h ? ((w * h) / 1e6).toFixed(w * h < 50000 ? 2 : 1) : null;
         const dims = w && h ? `${w} × ${h} px (${mp} MP)` : "—";
 
@@ -1368,7 +1311,22 @@
         return promise;
       }
 
-      // ---------- Lightbox Zoom & Pan Engine ----------
+      // ---------- Lightbox Canvas, Zoom & Pan Engine ----------
+      const media = {
+        thumbImg: null,
+        thumbUrl: null,
+        thumbReady: false,
+        fullImg: null,
+        fullUrl: null,
+        fullReady: false,
+        neighborImg: null,
+        neighborUrl: null,
+        neighborReady: false,
+        neighborAspect: 1.5,
+        neighborDir: 0,
+        neighborPhotoId: null
+      };
+
       const view = {
         baseW: 0,
         baseH: 0,
@@ -1377,6 +1335,20 @@
         ty: 0,
         aspect: 1.5
       };
+
+      let canvasDpr = Math.min(window.devicePixelRatio || 1, 3);
+      let renderRaf = 0;
+      let viewAnimRaf = 0;
+
+      function syncCanvasSize() {
+        canvasDpr = Math.min(window.devicePixelRatio || 1, 3);
+        const w = Math.max(1, Math.round(window.innerWidth * canvasDpr));
+        const h = Math.max(1, Math.round(window.innerHeight * canvasDpr));
+        if (lbCanvas.width !== w || lbCanvas.height !== h) {
+          lbCanvas.width = w;
+          lbCanvas.height = h;
+        }
+      }
 
       function fitToViewport(aspect) {
         const vw = window.innerWidth;
@@ -1389,8 +1361,8 @@
       }
 
       function getNaturalDims() {
-        if (lbFull.classList.contains("ready") && lbFull.naturalWidth && lbFull.naturalHeight) {
-          return { w: lbFull.naturalWidth, h: lbFull.naturalHeight };
+        if (media.fullReady && media.fullImg && media.fullImg.naturalWidth && media.fullImg.naturalHeight) {
+          return { w: media.fullImg.naturalWidth, h: media.fullImg.naturalHeight };
         }
         const album = getCurrentAlbum();
         const photo = album && album.photos[state.activePhotoIndex];
@@ -1422,26 +1394,90 @@
         };
       }
 
-      function applyTransform(animate = false) {
+      function drawPhotoOnCanvas(img, aspect, scale, tx, ty, allowPixelated) {
+        if (!lbCtx || !img || !img.naturalWidth || !img.naturalHeight) return;
         const vw = window.innerWidth;
         const vh = window.innerHeight;
-        const w = view.baseW * view.scale;
-        const h = view.baseH * view.scale;
-        const left = (vw - w) / 2 + view.tx;
-        const top = (vh - h) / 2 + view.ty;
+        if (vw <= 0 || vh <= 0) return;
+        const dpr = canvasDpr;
+        const size = fitToViewport(aspect);
+        const w = size.w * scale;
+        const h = size.h * scale;
+        if (w <= 0 || h <= 0) return;
+        const left = (vw - w) / 2 + tx;
+        const top = (vh - h) / 2 + ty;
 
-        lbMedia.style.transition = animate
-          ? "left 180ms cubic-bezier(0.2, 0.8, 0.2, 1), top 180ms cubic-bezier(0.2, 0.8, 0.2, 1), width 180ms cubic-bezier(0.2, 0.8, 0.2, 1), height 180ms cubic-bezier(0.2, 0.8, 0.2, 1)"
-          : "none";
-        lbMedia.style.left = left.toFixed(2) + "px";
-        lbMedia.style.top = top.toFixed(2) + "px";
-        lbMedia.style.width = w.toFixed(2) + "px";
-        lbMedia.style.height = h.toFixed(2) + "px";
+        const visL = Math.max(0, left);
+        const visT = Math.max(0, top);
+        const visR = Math.min(vw, left + w);
+        const visB = Math.min(vh, top + h);
+        if (visR <= visL || visB <= visT) return;
 
-        const { w: natW } = getNaturalDims();
-        const dpr = window.devicePixelRatio || 1;
-        lbFull.classList.toggle("pixelated", Boolean(natW && w * dpr > natW * 1.05));
+        const natW = img.naturalWidth;
+        const natH = img.naturalHeight;
+        let sx = ((visL - left) / w) * natW;
+        let sy = ((visT - top) / h) * natH;
+        let sw = ((visR - visL) / w) * natW;
+        let sh = ((visB - visT) / h) * natH;
 
+        sx = Math.max(0, Math.min(natW, sx));
+        sy = Math.max(0, Math.min(natH, sy));
+        sw = Math.max(0, Math.min(natW - sx, sw));
+        sh = Math.max(0, Math.min(natH - sy, sh));
+        if (sw <= 0 || sh <= 0) return;
+
+        const pixelated = allowPixelated && (w * dpr > natW * 1.05);
+        lbCtx.imageSmoothingEnabled = !pixelated;
+        if (!pixelated) {
+          lbCtx.imageSmoothingQuality = "high";
+        }
+        lbCtx.drawImage(
+          img,
+          sx,
+          sy,
+          sw,
+          sh,
+          visL * dpr,
+          visT * dpr,
+          (visR - visL) * dpr,
+          (visB - visT) * dpr
+        );
+      }
+
+      function renderFrame() {
+        if (renderRaf) {
+          cancelAnimationFrame(renderRaf);
+          renderRaf = 0;
+        }
+        if (lightbox.hidden || !lbCtx) return;
+        lbCtx.fillStyle = "#000000";
+        lbCtx.fillRect(0, 0, lbCanvas.width, lbCanvas.height);
+
+        const activeImg = media.fullReady
+          ? media.fullImg
+          : (media.thumbReady ? media.thumbImg : null);
+        if (activeImg) {
+          drawPhotoOnCanvas(activeImg, view.aspect, view.scale, view.tx, view.ty, Boolean(media.fullReady));
+        }
+
+        if (media.neighborReady && media.neighborImg && media.neighborDir !== 0 && view.scale <= 1.001) {
+          drawPhotoOnCanvas(
+            media.neighborImg,
+            media.neighborAspect,
+            1,
+            view.tx + media.neighborDir * (window.innerWidth + SWIPE_GAP),
+            0,
+            false
+          );
+        }
+      }
+
+      function scheduleRender() {
+        if (renderRaf) return;
+        renderRaf = requestAnimationFrame(renderFrame);
+      }
+
+      function updateZoomUI() {
         const maxZoom = getMaxZoom();
         const zoomed = view.scale > 1.02;
         lbStage.classList.toggle("can-pan", zoomed);
@@ -1450,20 +1486,93 @@
         btnZoomIn.disabled = view.scale >= maxZoom - 0.01;
       }
 
+      function cancelViewAnim() {
+        if (viewAnimRaf) {
+          cancelAnimationFrame(viewAnimRaf);
+          viewAnimRaf = 0;
+        }
+      }
+
+      function animateViewTo(target, durationMs = 180, onDone = null) {
+        cancelViewAnim();
+        const startScale = view.scale;
+        const startTx = view.tx;
+        const startTy = view.ty;
+        const targetScale = target.scale !== undefined ? target.scale : startScale;
+        const targetTx = target.tx !== undefined ? target.tx : startTx;
+        const targetTy = target.ty !== undefined ? target.ty : startTy;
+
+        if (
+          durationMs <= 0 ||
+          (Math.abs(targetScale - startScale) < 1e-4 &&
+            Math.abs(targetTx - startTx) < 0.05 &&
+            Math.abs(targetTy - startTy) < 0.05)
+        ) {
+          view.scale = targetScale;
+          view.tx = targetTx;
+          view.ty = targetTy;
+          updateZoomUI();
+          renderFrame();
+          if (onDone) onDone();
+          return;
+        }
+
+        const startTime = performance.now();
+        const step = (now) => {
+          const rawT = Math.min(1, Math.max(0, (now - startTime) / durationMs));
+          const ease = 1 - Math.pow(1 - rawT, 3);
+          view.scale = startScale + (targetScale - startScale) * ease;
+          view.tx = startTx + (targetTx - startTx) * ease;
+          view.ty = startTy + (targetTy - startTy) * ease;
+          updateZoomUI();
+          renderFrame();
+          if (rawT < 1) {
+            viewAnimRaf = requestAnimationFrame(step);
+          } else {
+            viewAnimRaf = 0;
+            view.scale = targetScale;
+            view.tx = targetTx;
+            view.ty = targetTy;
+            updateZoomUI();
+            renderFrame();
+            if (onDone) onDone();
+          }
+        };
+        viewAnimRaf = requestAnimationFrame(step);
+      }
+
+      function applyTransform(animate = false, prevView = null) {
+        updateZoomUI();
+        if (!animate) {
+          cancelViewAnim();
+          scheduleRender();
+          return;
+        }
+        const target = { scale: view.scale, tx: view.tx, ty: view.ty };
+        if (prevView) {
+          view.scale = prevView.scale;
+          view.tx = prevView.tx;
+          view.ty = prevView.ty;
+        }
+        animateViewTo(target, 180);
+      }
+
       function resetZoom(animate = false) {
+        const prev = animate ? { scale: view.scale, tx: view.tx, ty: view.ty } : null;
         view.scale = 1;
         view.tx = 0;
         view.ty = 0;
-        applyTransform(animate);
+        applyTransform(animate, prev);
       }
 
       function zoomAt(targetScale, cx, cy, animate = false) {
+        const prev = animate ? { scale: view.scale, tx: view.tx, ty: view.ty } : null;
         const nextScale = Math.max(MIN_ZOOM, Math.min(getMaxZoom(), targetScale));
         if (nextScale <= 1.001) {
           view.scale = 1;
           view.tx = 0;
           view.ty = 0;
-          applyTransform(animate);
+          applyTransform(animate, prev);
           return;
         }
         const vw = window.innerWidth;
@@ -1477,7 +1586,7 @@
         view.scale = nextScale;
         view.tx = clamped.tx;
         view.ty = clamped.ty;
-        applyTransform(animate);
+        applyTransform(animate, prev);
       }
 
       function toggleZoomAt(cx, cy) {
@@ -1500,9 +1609,9 @@
         btnNext.disabled = state.activePhotoIndex < 0 || state.activePhotoIndex >= total - 1;
       }
 
-      function syncNaturalAspect(imgEl) {
-        if (imgEl.naturalWidth && imgEl.naturalHeight) {
-          const natAspect = imgEl.naturalWidth / imgEl.naturalHeight;
+      function syncNaturalAspect(img) {
+        if (img && img.naturalWidth && img.naturalHeight) {
+          const natAspect = img.naturalWidth / img.naturalHeight;
           if (Math.abs(natAspect - view.aspect) > 0.01) {
             view.aspect = natAspect;
             computeBaseSize();
@@ -1514,27 +1623,25 @@
         }
       }
 
-      async function decodeAndRevealImage(imgEl, url, reqId, { onBeforeReveal, shouldCancel } = {}) {
-        imgEl.src = url;
-        if (imgEl.decode) {
+      async function decodeImage(url) {
+        const img = new Image();
+        img.decoding = "async";
+        img.src = url;
+        if (img.decode) {
           try {
-            await imgEl.decode();
+            await img.decode();
           } catch {
-            if (state.lbReqId !== reqId || !imgEl.complete || !imgEl.naturalWidth) {
-              return false;
+            if (!img.complete || !img.naturalWidth) {
+              return null;
             }
           }
-        } else if (!imgEl.complete) {
+        } else if (!img.complete) {
           await new Promise((resolve) => {
-            imgEl.addEventListener("load", resolve, { once: true });
-            imgEl.addEventListener("error", resolve, { once: true });
+            img.addEventListener("load", resolve, { once: true });
+            img.addEventListener("error", resolve, { once: true });
           });
         }
-        if (state.lbReqId !== reqId || !imgEl.naturalWidth) return false;
-        if (shouldCancel && shouldCancel()) return false;
-        if (onBeforeReveal) onBeforeReveal(imgEl);
-        imgEl.classList.add("ready");
-        return true;
+        return img.naturalWidth > 0 ? img : null;
       }
 
       let lbProgressTimer = null;
@@ -1556,26 +1663,31 @@
         lbProgress.classList.remove("active");
       }
 
-      async function showCurrentPhoto({ keepNeighbor = false } = {}) {
+      async function showCurrentPhoto({ carryThumb = null } = {}) {
         const album = getCurrentAlbum();
         if (!album) return;
         const photo = album.photos[state.activePhotoIndex];
         if (!photo) return;
 
-        if (!keepNeighbor) {
-          resetNeighbor();
-        }
+        resetNeighbor();
+        cancelViewAnim();
         hideProgress();
         const reqId = ++state.lbReqId;
-        const clearHandoffNeighbor = () => {
-          if (keepNeighbor && state.lbReqId === reqId && !lbNeighbor.hidden) {
-            resetNeighbor();
-          }
-        };
+
         view.aspect = photo.w && photo.h ? photo.w / photo.h : 1.5;
         computeBaseSize();
-        resetZoom(false);
+        view.scale = 1;
+        view.tx = 0;
+        view.ty = 0;
+        updateZoomUI();
         updateNavButtons();
+
+        media.fullImg = null;
+        media.fullUrl = null;
+        media.fullReady = false;
+        media.thumbImg = null;
+        media.thumbUrl = null;
+        media.thumbReady = false;
 
         for (const offset of [-1, 1]) {
           const adjPhoto = album.photos[state.activePhotoIndex + offset];
@@ -1584,48 +1696,64 @@
           }
         }
 
-        lbFull.classList.remove("ready");
-        lbFull.removeAttribute("src");
-
-        const cachedThumb = state.thumbUrls.get(photo.id);
-        if (cachedThumb) {
-          if (lbThumb.getAttribute("src") === cachedThumb && lbThumb.complete && lbThumb.naturalWidth) {
-            lbThumb.classList.add("ready");
-            clearHandoffNeighbor();
-          } else {
-            lbThumb.classList.remove("ready");
-            decodeAndRevealImage(lbThumb, cachedThumb, reqId, {
-              shouldCancel: () => lbFull.classList.contains("ready")
-            }).then((ok) => {
-              if (ok) clearHandoffNeighbor();
-            });
+        if (carryThumb && carryThumb.img && carryThumb.img.naturalWidth) {
+          media.thumbImg = carryThumb.img;
+          media.thumbUrl = carryThumb.url || null;
+          media.thumbReady = true;
+          if (!(photo.w && photo.h)) {
+            view.aspect = carryThumb.img.naturalWidth / carryThumb.img.naturalHeight;
+            computeBaseSize();
           }
+          renderFrame();
         } else {
-          lbThumb.classList.remove("ready");
-          lbThumb.removeAttribute("src");
-          getThumbUrl(photo, album)
-            .then((thumbUrl) => {
-              if (state.lbReqId !== reqId || lbFull.classList.contains("ready")) return false;
-              return decodeAndRevealImage(lbThumb, thumbUrl, reqId, {
-                shouldCancel: () => lbFull.classList.contains("ready")
-              });
-            })
-            .then((ok) => {
-              if (ok) clearHandoffNeighbor();
-            })
-            .catch(() => {});
+          renderFrame();
+          const cachedThumb = state.thumbUrls.get(photo.id);
+          if (cachedThumb) {
+            decodeImage(cachedThumb).then((img) => {
+              if (!img || state.lbReqId !== reqId || media.fullReady) return;
+              media.thumbImg = img;
+              media.thumbUrl = cachedThumb;
+              media.thumbReady = true;
+              if (!(photo.w && photo.h)) {
+                syncNaturalAspect(img);
+              }
+              scheduleRender();
+            });
+          } else {
+            getThumbUrl(photo, album)
+              .then((thumbUrl) => {
+                if (state.lbReqId !== reqId || media.fullReady) return null;
+                return decodeImage(thumbUrl).then((img) => ({ img, thumbUrl }));
+              })
+              .then((res) => {
+                if (!res || !res.img || state.lbReqId !== reqId || media.fullReady) return;
+                media.thumbImg = res.img;
+                media.thumbUrl = res.thumbUrl;
+                media.thumbReady = true;
+                if (!(photo.w && photo.h)) {
+                  syncNaturalAspect(res.img);
+                }
+                scheduleRender();
+              })
+              .catch(() => {});
+          }
         }
 
         const cachedFull = touchFullCache(photo.id);
         if (cachedFull) {
           if (!lbInfo.hidden) renderInfoPanel();
           showProgressDelayed(3000);
-          await decodeAndRevealImage(lbFull, cachedFull.url, reqId, {
-            onBeforeReveal: syncNaturalAspect
-          });
+          const img = await decodeImage(cachedFull.url);
           if (state.lbReqId === reqId) {
             hideProgress();
-            clearHandoffNeighbor();
+            if (img) {
+              media.fullImg = img;
+              media.fullUrl = cachedFull.url;
+              media.fullReady = true;
+              syncNaturalAspect(img);
+              updateZoomUI();
+              scheduleRender();
+            }
             if (!lbInfo.hidden) renderInfoPanel();
           }
           return;
@@ -1639,23 +1767,28 @@
           if (state.lbReqId !== reqId) return;
           if (!lbInfo.hidden) renderInfoPanel();
 
-          await decodeAndRevealImage(lbFull, entry.url, reqId, {
-            onBeforeReveal: syncNaturalAspect
-          });
-          clearHandoffNeighbor();
-          if (state.lbReqId === reqId && !lbInfo.hidden) renderInfoPanel();
+          const img = await decodeImage(entry.url);
+          if (state.lbReqId !== reqId) return;
+          if (img) {
+            media.fullImg = img;
+            media.fullUrl = entry.url;
+            media.fullReady = true;
+            syncNaturalAspect(img);
+            updateZoomUI();
+            scheduleRender();
+          }
+          if (!lbInfo.hidden) renderInfoPanel();
         } catch {
           // Ignore error silently if navigated away
           if (state.lbReqId === reqId && !lbInfo.hidden) renderInfoPanel(true);
         } finally {
           if (state.lbReqId === reqId) {
-            clearHandoffNeighbor();
             hideProgress();
           }
         }
       }
 
-      function openLightbox(index, { syncHash = true, replaceHash = false, keepNeighbor = false } = {}) {
+      function openLightbox(index, { syncHash = true, replaceHash = false, carryThumb = null } = {}) {
         const album = getCurrentAlbum();
         if (!album || index < 0 || index >= album.photos.length) return;
 
@@ -1666,8 +1799,9 @@
           lightbox.classList.remove("chrome-hidden");
         }
         document.body.style.overflow = "hidden";
+        syncCanvasSize();
 
-        showCurrentPhoto({ keepNeighbor });
+        showCurrentPhoto({ carryThumb });
 
         if (syncHash) {
           updateUrlHash(album.id, album.photos[index].id, replaceHash);
@@ -1676,6 +1810,11 @@
 
       function closeLightbox({ syncHash = true } = {}) {
         if (lightbox.hidden) return;
+        cancelViewAnim();
+        if (renderRaf) {
+          cancelAnimationFrame(renderRaf);
+          renderRaf = 0;
+        }
         resetNeighbor();
         touchState = null;
         state.lbReqId++;
@@ -1683,10 +1822,12 @@
         setInfoOpen(false);
         lightbox.hidden = true;
         hideProgress();
-        lbFull.classList.remove("ready");
-        lbThumb.classList.remove("ready");
-        lbFull.removeAttribute("src");
-        lbThumb.removeAttribute("src");
+        media.thumbImg = null;
+        media.thumbUrl = null;
+        media.thumbReady = false;
+        media.fullImg = null;
+        media.fullUrl = null;
+        media.fullReady = false;
         document.body.style.overflow = "";
 
         if (syncHash && state.activeAlbumId) {
@@ -1797,6 +1938,7 @@
 
       function handleFullscreenChange() {
         syncFullscreenButton();
+        syncCanvasSize();
         if (!lightbox.hidden) {
           computeBaseSize();
           const clamped = clampPan(view.tx, view.ty, view.scale);
@@ -1828,7 +1970,7 @@
           a.remove();
         } finally {
           btnDownload.disabled = false;
-          if (lbFull.classList.contains("ready")) {
+          if (media.fullReady && media.fullImg) {
             hideProgress();
           }
         }
@@ -1885,6 +2027,7 @@
       });
 
       window.addEventListener("resize", () => {
+        syncCanvasSize();
         if (!lightbox.hidden) {
           resetNeighbor();
           computeBaseSize();
@@ -1967,49 +2110,54 @@
       let lastTapTime = 0;
       let lastTapPos = { x: 0, y: 0 };
       let tapTimer = null;
-      let swipeAnimTimer = null;
-      let swipeToken = 0;
       let neighborReqId = 0;
       let pendingCommitIndex = null;
+      let pendingSwipeCancel = false;
 
       function resetNeighbor() {
-        clearTimeout(swipeAnimTimer);
-        swipeAnimTimer = null;
         pendingCommitIndex = null;
-        swipeToken++;
+        pendingSwipeCancel = false;
         neighborReqId++;
-        lbNeighbor.hidden = true;
-        lbNeighbor.style.transition = "none";
-        lbNeighbor.style.transform = "";
-        lbNeighborImg.classList.remove("ready");
-        lbNeighborImg.removeAttribute("src");
+        media.neighborImg = null;
+        media.neighborUrl = null;
+        media.neighborReady = false;
+        media.neighborAspect = 1.5;
+        media.neighborDir = 0;
+        media.neighborPhotoId = null;
       }
 
       function prepareNeighbor(adj, album) {
         const nReq = ++neighborReqId;
         const reqId = state.lbReqId;
-        const size = fitToViewport(adj.w && adj.h ? adj.w / adj.h : 1.5);
-        lbNeighbor.style.width = size.w + "px";
-        lbNeighbor.style.height = size.h + "px";
-        lbNeighbor.hidden = false;
+        media.neighborImg = null;
+        media.neighborUrl = null;
+        media.neighborReady = false;
+        media.neighborAspect = adj.w && adj.h ? adj.w / adj.h : 1.5;
+        media.neighborPhotoId = adj.id;
 
-        const url = state.thumbUrls.get(adj.id);
-        const shouldCancel = () => nReq !== neighborReqId || lbNeighbor.hidden;
-
-        if (url) {
-          if (lbNeighborImg.getAttribute("src") === url && lbNeighborImg.complete && lbNeighborImg.naturalWidth) {
-            lbNeighborImg.classList.add("ready");
-          } else {
-            lbNeighborImg.classList.remove("ready");
-            decodeAndRevealImage(lbNeighborImg, url, reqId, { shouldCancel });
-          }
+        const cachedUrl = state.thumbUrls.get(adj.id);
+        if (cachedUrl) {
+          decodeImage(cachedUrl).then((img) => {
+            if (!img || nReq !== neighborReqId || state.lbReqId !== reqId) return;
+            media.neighborImg = img;
+            media.neighborUrl = cachedUrl;
+            media.neighborReady = true;
+            media.neighborAspect = adj.w && adj.h ? adj.w / adj.h : (img.naturalWidth / img.naturalHeight);
+            scheduleRender();
+          });
         } else {
-          lbNeighborImg.classList.remove("ready");
-          lbNeighborImg.removeAttribute("src");
           getThumbUrl(adj, album)
             .then((thumbUrl) => {
-              if (nReq !== neighborReqId || lbNeighbor.hidden || state.lbReqId !== reqId) return;
-              return decodeAndRevealImage(lbNeighborImg, thumbUrl, reqId, { shouldCancel });
+              if (nReq !== neighborReqId || state.lbReqId !== reqId) return null;
+              return decodeImage(thumbUrl).then((img) => ({ img, thumbUrl }));
+            })
+            .then((res) => {
+              if (!res || !res.img || nReq !== neighborReqId || state.lbReqId !== reqId) return;
+              media.neighborImg = res.img;
+              media.neighborUrl = res.thumbUrl;
+              media.neighborReady = true;
+              media.neighborAspect = adj.w && adj.h ? adj.w / adj.h : (res.img.naturalWidth / res.img.naturalHeight);
+              scheduleRender();
             })
             .catch(() => {});
         }
@@ -2028,19 +2176,30 @@
 
       lbStage.addEventListener("touchstart", (e) => {
         if (lightbox.hidden) return;
-        if (swipeAnimTimer) {
+        if (viewAnimRaf) {
+          cancelViewAnim();
           if (pendingCommitIndex !== null) {
             const idx = pendingCommitIndex;
+            const album = getCurrentAlbum();
+            const nextPhoto = album && album.photos[idx];
+            const carryThumb =
+              nextPhoto &&
+              media.neighborReady &&
+              media.neighborImg &&
+              media.neighborPhotoId === nextPhoto.id
+                ? { img: media.neighborImg, url: media.neighborUrl }
+                : null;
             resetNeighbor();
-            openLightbox(idx, { syncHash: true, replaceHash: true });
-          } else {
+            openLightbox(idx, { syncHash: true, replaceHash: true, carryThumb });
+          } else if (pendingSwipeCancel) {
             resetNeighbor();
             view.tx = 0;
             view.ty = 0;
             applyTransform(false);
           }
-        } else if (!lbNeighbor.hidden) {
+        } else if (media.neighborDir !== 0 || media.neighborReady) {
           resetNeighbor();
+          scheduleRender();
         }
         if (e.touches.length === 2) {
           clearTimeout(tapTimer);
@@ -2162,21 +2321,16 @@
               if (adj) {
                 if (touchState.neighborDir !== desiredDir) {
                   touchState.neighborDir = desiredDir;
+                  media.neighborDir = desiredDir;
                   prepareNeighbor(adj, album);
                 }
                 view.tx = dx;
                 view.ty = 0;
                 applyTransform(false);
-                lbNeighbor.style.transition = "none";
-                lbNeighbor.style.transform =
-                  `translate3d(calc(-50% + ${(dx + desiredDir * (window.innerWidth + SWIPE_GAP)).toFixed(2)}px), -50%, 0)`;
               } else {
-                if (touchState.neighborDir !== 0 || !lbNeighbor.hidden) {
+                if (touchState.neighborDir !== 0 || media.neighborDir !== 0 || media.neighborReady) {
                   touchState.neighborDir = 0;
-                  neighborReqId++;
-                  lbNeighbor.hidden = true;
-                  lbNeighborImg.classList.remove("ready");
-                  lbNeighborImg.removeAttribute("src");
+                  resetNeighbor();
                 }
                 view.tx = dx * 0.3;
                 view.ty = 0;
@@ -2220,45 +2374,34 @@
           }
 
           if (dir !== 0) {
-            view.tx = -dir * (vw + SWIPE_GAP);
-            view.ty = 0;
-            applyTransform(true);
-            if (!lbNeighbor.hidden) {
-              lbNeighbor.style.transition = "transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)";
-              lbNeighbor.style.transform = "translate3d(-50%, -50%, 0)";
-            }
-
             const nextIndex = state.activePhotoIndex + dir;
-            const token = ++swipeToken;
+            const nextPhoto = album.photos[nextIndex];
             pendingCommitIndex = nextIndex;
-            clearTimeout(swipeAnimTimer);
-            swipeAnimTimer = setTimeout(() => {
-              swipeAnimTimer = null;
-              if (token !== swipeToken || lightbox.hidden) return;
-              pendingCommitIndex = null;
-              const keepNeighbor = !lbNeighbor.hidden && lbNeighborImg.classList.contains("ready") && Boolean(lbNeighborImg.naturalWidth);
-              openLightbox(nextIndex, { syncHash: true, replaceHash: true, keepNeighbor });
-            }, 210);
+            animateViewTo(
+              { scale: 1, tx: -dir * (vw + SWIPE_GAP), ty: 0 },
+              200,
+              () => {
+                if (pendingCommitIndex !== nextIndex || lightbox.hidden) return;
+                pendingCommitIndex = null;
+                const carryThumb =
+                  nextPhoto &&
+                  media.neighborReady &&
+                  media.neighborImg &&
+                  media.neighborPhotoId === nextPhoto.id
+                    ? { img: media.neighborImg, url: media.neighborUrl }
+                    : null;
+                openLightbox(nextIndex, { syncHash: true, replaceHash: true, carryThumb });
+              }
+            );
             return;
           }
 
-          view.tx = 0;
-          view.ty = 0;
-          applyTransform(true);
-          if (!lbNeighbor.hidden && ended.neighborDir) {
-            lbNeighbor.style.transition = "transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)";
-            lbNeighbor.style.transform =
-              `translate3d(calc(-50% + ${(ended.neighborDir * (vw + SWIPE_GAP)).toFixed(2)}px), -50%, 0)`;
-            const token = ++swipeToken;
-            clearTimeout(swipeAnimTimer);
-            swipeAnimTimer = setTimeout(() => {
-              swipeAnimTimer = null;
-              if (token !== swipeToken) return;
-              resetNeighbor();
-            }, 210);
-          } else {
+          pendingSwipeCancel = true;
+          animateViewTo({ scale: 1, tx: 0, ty: 0 }, 180, () => {
+            pendingSwipeCancel = false;
             resetNeighbor();
-          }
+            scheduleRender();
+          });
           return;
         }
 
@@ -2289,10 +2432,12 @@
         const wasSwipe = touchState.mode === "swipe" && touchState.swiping;
         touchState = null;
         if (wasSwipe) {
-          view.tx = 0;
-          view.ty = 0;
-          applyTransform(true);
-          resetNeighbor();
+          pendingSwipeCancel = true;
+          animateViewTo({ scale: 1, tx: 0, ty: 0 }, 180, () => {
+            pendingSwipeCancel = false;
+            resetNeighbor();
+            scheduleRender();
+          });
         }
       });
 
