@@ -1,0 +1,1669 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title></title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    :root {
+      --bg: #000000;
+      --fg: #ffffff;
+      --muted: #888888;
+      --border: #222222;
+      --surface: #0c0c0c;
+      --err: #d94444;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    html, body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font);
+      min-height: 100%;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overscroll-behavior-y: contain;
+    }
+
+    button {
+      font-family: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* ---------- Password Screen ---------- */
+    #auth-view {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg);
+      padding: 24px;
+      z-index: 10;
+    }
+
+    #auth-view[hidden] {
+      display: none;
+    }
+
+    .auth-form {
+      width: 100%;
+      max-width: 260px;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+
+    .auth-label {
+      font-size: 13px;
+      font-weight: 400;
+      letter-spacing: 0.02em;
+      color: var(--muted);
+      text-align: center;
+      user-select: none;
+    }
+
+    .auth-input {
+      width: 100%;
+      height: 40px;
+      padding: 0 12px;
+      background: #080808;
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 15px;
+      text-align: center;
+      outline: none;
+      transition: border-color 150ms ease, opacity 150ms ease;
+    }
+
+    .auth-input:focus {
+      border-color: #555555;
+    }
+
+    .auth-input.is-busy {
+      opacity: 0.55;
+      pointer-events: none;
+    }
+
+    .auth-input.is-error {
+      border-color: var(--err);
+    }
+
+    .auth-error {
+      min-height: 16px;
+      font-size: 11px;
+      color: var(--err);
+      text-align: center;
+      opacity: 0;
+      transition: opacity 150ms ease;
+      user-select: none;
+    }
+
+    .auth-error.visible {
+      opacity: 1;
+    }
+
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-6px); }
+      40% { transform: translateX(6px); }
+      60% { transform: translateX(-4px); }
+      80% { transform: translateX(4px); }
+    }
+
+    .shake {
+      animation: shake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+    }
+
+    /* ---------- Gallery View ---------- */
+    #gallery-view {
+      min-height: 100dvh;
+      background: var(--bg);
+      padding-bottom: max(24px, env(safe-area-inset-bottom));
+    }
+
+    #gallery-view[hidden] {
+      display: none;
+    }
+
+    .album-bar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(0, 0, 0, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      padding: max(12px, env(safe-area-inset-top)) 16px 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+
+    .album-bar::-webkit-scrollbar {
+      display: none;
+    }
+
+    .album-tab {
+      flex: 0 0 auto;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 400;
+      letter-spacing: 0.01em;
+      color: var(--muted);
+      background: transparent;
+      border: 1px solid transparent;
+      white-space: nowrap;
+      transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+    }
+
+    .album-tab:hover {
+      color: #cccccc;
+    }
+
+    .album-tab.active {
+      color: var(--fg);
+      background: #141414;
+      border-color: var(--border);
+    }
+
+    .photo-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 4px 16px 0;
+    }
+
+    @media (max-width: 639px) {
+      .album-bar {
+        padding: max(10px, env(safe-area-inset-top)) 12px 10px;
+      }
+      .photo-grid {
+        gap: 4px;
+        padding: 2px 12px 0;
+      }
+    }
+
+    .photo-tile {
+      position: relative;
+      background: var(--surface);
+      overflow: hidden;
+      cursor: pointer;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .photo-tile img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      transition: opacity 200ms ease, transform 250ms ease;
+      pointer-events: none;
+    }
+
+    .photo-tile img.loaded {
+      opacity: 1;
+    }
+
+    @media (hover: hover) {
+      .photo-tile:hover img.loaded {
+        transform: scale(1.015);
+      }
+    }
+
+    /* ---------- Lightbox ---------- */
+    #lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: var(--bg);
+      overflow: hidden;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #lightbox[hidden] {
+      display: none;
+    }
+
+    .lb-progress {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      z-index: 60;
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 150ms ease;
+    }
+
+    .lb-progress.active {
+      opacity: 1;
+    }
+
+    .lb-progress::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: -40%;
+      width: 40%;
+      height: 100%;
+      background: rgba(255, 255, 255, 0.72);
+      animation: lb-slide 1s ease-in-out infinite;
+    }
+
+    @keyframes lb-slide {
+      0% { left: -40%; }
+      100% { left: 100%; }
+    }
+
+    .lb-stage {
+      position: absolute;
+      inset: 0;
+      touch-action: none;
+      cursor: default;
+    }
+
+    .lb-stage.can-pan {
+      cursor: grab;
+    }
+
+    .lb-stage.is-panning {
+      cursor: grabbing;
+    }
+
+    .lb-media {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform-origin: center center;
+      will-change: transform;
+      pointer-events: none;
+    }
+
+    .lb-media img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+      -webkit-user-drag: none;
+      user-select: none;
+    }
+
+    .lb-img-full {
+      opacity: 0;
+      transition: opacity 120ms ease;
+    }
+
+    .lb-img-full.ready {
+      opacity: 1;
+    }
+
+    /* Chrome controls */
+    .lb-chrome {
+      transition: opacity 180ms ease;
+    }
+
+    #lightbox.chrome-hidden .lb-chrome {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .lb-topbar {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      right: max(12px, env(safe-area-inset-right));
+      z-index: 55;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .lb-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: rgba(255, 255, 255, 0.85);
+      background: rgba(14, 14, 14, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+    }
+
+    .lb-btn:hover {
+      color: #ffffff;
+      background: rgba(34, 34, 34, 0.85);
+      border-color: rgba(255, 255, 255, 0.22);
+    }
+
+    .lb-btn:disabled {
+      opacity: 0.28;
+      cursor: default;
+    }
+
+    .lb-btn svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.65;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .lb-nav {
+      position: fixed;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 55;
+      width: 44px;
+      height: 64px;
+      border-radius: 10px;
+    }
+
+    .lb-nav-prev {
+      left: max(10px, env(safe-area-inset-left));
+    }
+
+    .lb-nav-next {
+      right: max(10px, env(safe-area-inset-right));
+    }
+
+    @media (max-width: 639px) {
+      .lb-btn {
+        width: 38px;
+        height: 38px;
+      }
+      .lb-nav {
+        width: 38px;
+        height: 54px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main id="auth-view" hidden>
+    <form class="auth-form" id="auth-form" autocomplete="off">
+      <label class="auth-label" for="pw-input">Password</label>
+      <input
+        class="auth-input"
+        id="pw-input"
+        type="password"
+        autocomplete="current-password"
+        spellcheck="false"
+        autofocus
+      >
+      <div class="auth-error" id="auth-error" aria-live="polite"></div>
+    </form>
+  </main>
+
+  <section id="gallery-view" hidden>
+    <nav class="album-bar" id="album-bar" aria-label="Albums"></nav>
+    <div class="photo-grid" id="photo-grid"></div>
+  </section>
+
+  <div id="lightbox" hidden role="dialog" aria-modal="true">
+    <div class="lb-progress" id="lb-progress"></div>
+
+    <div class="lb-stage" id="lb-stage">
+      <div class="lb-media" id="lb-media">
+        <img class="lb-img-thumb" id="lb-thumb" alt="">
+        <img class="lb-img-full" id="lb-full" alt="">
+      </div>
+    </div>
+
+    <div class="lb-topbar lb-chrome">
+      <button class="lb-btn" id="btn-zoom-out" type="button" aria-label="Zoom out">
+        <svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <button class="lb-btn" id="btn-zoom-reset" type="button" aria-label="Reset zoom" hidden>
+        <svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+      </button>
+      <button class="lb-btn" id="btn-zoom-in" type="button" aria-label="Zoom in">
+        <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <button class="lb-btn" id="btn-download" type="button" aria-label="Download original">
+        <svg viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 11 12 16 17 11"/><path d="M5 20h14"/></svg>
+      </button>
+      <button class="lb-btn" id="btn-close" type="button" aria-label="Close">
+        <svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+      </button>
+    </div>
+
+    <button class="lb-btn lb-nav lb-nav-prev lb-chrome" id="btn-prev" type="button" aria-label="Previous">
+      <svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+    </button>
+    <button class="lb-btn lb-nav lb-nav-next lb-chrome" id="btn-next" type="button" aria-label="Next">
+      <svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+    </button>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      // ---------- Config & State ----------
+      const searchParams = new URLSearchParams(window.location.search);
+      const rawDataBase = searchParams.get("data") || "../fotod-data";
+      const DATA_BASE = rawDataBase.replace(/\/+$/, "");
+      const SESSION_PW_KEY = "fotod_pw:" + DATA_BASE;
+
+      const MAX_FULL_CACHE = 5;
+      const MIN_ZOOM = 1;
+      const MAX_ZOOM = 8;
+
+      const state = {
+        metaPromise: null,
+        unlocked: false,
+        albums: [],
+        albumById: new Map(),
+        activeAlbumId: null,
+        activePhotoIndex: -1,
+        preservePassword: false,
+        activePassword: null,
+        pendingTarget: { a: null, i: null },
+        thumbUrls: new Map(),       // photoId -> objectURL
+        thumbInflight: new Map(),   // photoId -> Promise<string>
+        fullCache: new Map(),       // photoId -> { url, blob, mime, name } (LRU order)
+        fullInflight: new Map(),    // photoId -> Promise<{ url, blob, mime, name }>
+        albumAbort: null,
+        thumbObserver: null,
+        lbReqId: 0
+      };
+
+      // ---------- DOM Refs ----------
+      const authView = document.getElementById("auth-view");
+      const authForm = document.getElementById("auth-form");
+      const pwInput = document.getElementById("pw-input");
+      const authError = document.getElementById("auth-error");
+
+      const galleryView = document.getElementById("gallery-view");
+      const albumBar = document.getElementById("album-bar");
+      const photoGrid = document.getElementById("photo-grid");
+
+      const lightbox = document.getElementById("lightbox");
+      const lbProgress = document.getElementById("lb-progress");
+      const lbStage = document.getElementById("lb-stage");
+      const lbMedia = document.getElementById("lb-media");
+      const lbThumb = document.getElementById("lb-thumb");
+      const lbFull = document.getElementById("lb-full");
+
+      const btnZoomOut = document.getElementById("btn-zoom-out");
+      const btnZoomReset = document.getElementById("btn-zoom-reset");
+      const btnZoomIn = document.getElementById("btn-zoom-in");
+      const btnDownload = document.getElementById("btn-download");
+      const btnClose = document.getElementById("btn-close");
+      const btnPrev = document.getElementById("btn-prev");
+      const btnNext = document.getElementById("btn-next");
+
+      // ---------- Crypto Helpers ----------
+      function base64ToBytes(b64) {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) {
+          bytes[i] = bin.charCodeAt(i);
+        }
+        return bytes;
+      }
+
+      async function deriveMasterKey(password, saltB64, iterations) {
+        const enc = new TextEncoder();
+        const keyMaterial = await crypto.subtle.importKey(
+          "raw",
+          enc.encode(password),
+          "PBKDF2",
+          false,
+          ["deriveKey"]
+        );
+        return crypto.subtle.deriveKey(
+          {
+            name: "PBKDF2",
+            salt: base64ToBytes(saltB64),
+            iterations,
+            hash: "SHA-256"
+          },
+          keyMaterial,
+          { name: "AES-GCM", length: 256 },
+          false,
+          ["decrypt"]
+        );
+      }
+
+      async function decryptBuffer(arrayBuffer, aesKey) {
+        const bytes = new Uint8Array(arrayBuffer);
+        if (bytes.byteLength < 28) {
+          throw new Error("Invalid encrypted payload");
+        }
+        const iv = bytes.subarray(0, 12);
+        const ciphertext = bytes.subarray(12);
+        return crypto.subtle.decrypt({ name: "AES-GCM", iv }, aesKey, ciphertext);
+      }
+
+      function fetchMeta() {
+        if (!state.metaPromise) {
+          state.metaPromise = fetch(DATA_BASE + "/meta.json", { cache: "no-store" })
+            .then((res) => {
+              if (!res.ok) throw new Error("Failed to load metadata");
+              return res.json();
+            })
+            .catch((err) => {
+              state.metaPromise = null;
+              throw err;
+            });
+        }
+        return state.metaPromise;
+      }
+
+      async function tryUnlock(password) {
+        const meta = await fetchMeta();
+        const masterKey = await deriveMasterKey(password, meta.salt, meta.iterations);
+
+        const vaultIds = Array.isArray(meta.vaults) ? meta.vaults : [];
+        const buffers = await Promise.all(
+          vaultIds.map((id) =>
+            fetch(DATA_BASE + "/vaults/" + encodeURIComponent(id) + ".enc", { cache: "no-store" })
+              .then((res) => (res.ok ? res.arrayBuffer() : null))
+              .catch(() => null)
+          )
+        );
+
+        let unlockedVault = null;
+        for (const buf of buffers) {
+          if (!buf) continue;
+          try {
+            const plain = await decryptBuffer(buf, masterKey);
+            const text = new TextDecoder().decode(plain);
+            unlockedVault = JSON.parse(text);
+            break;
+          } catch {
+            // Wrong vault for this password; try next
+          }
+        }
+
+        if (!unlockedVault) {
+          throw new Error("Wrong password");
+        }
+
+        const albums = Array.isArray(unlockedVault.albums) ? unlockedVault.albums : [];
+        await Promise.all(
+          albums.map(async (album) => {
+            album.aesKey = await crypto.subtle.importKey(
+              "raw",
+              base64ToBytes(album.key),
+              "AES-GCM",
+              false,
+              ["decrypt"]
+            );
+            album.photos = Array.isArray(album.photos) ? album.photos : [];
+          })
+        );
+
+        state.albums = albums;
+        state.albumById = new Map(albums.map((a) => [a.id, a]));
+        state.unlocked = true;
+        state.activePassword = password;
+        try {
+          sessionStorage.setItem(SESSION_PW_KEY, password);
+        } catch {
+          // Ignore storage restrictions
+        }
+      }
+
+      // ---------- URL / Hash State ----------
+      function parseHashParams() {
+        const raw = window.location.hash.startsWith("#")
+          ? window.location.hash.slice(1)
+          : window.location.hash;
+        return new URLSearchParams(raw);
+      }
+
+      function buildHashString(albumId, photoId) {
+        const params = new URLSearchParams();
+        if (albumId) params.set("a", albumId);
+        if (photoId) params.set("i", photoId);
+        if (state.preservePassword && state.activePassword) {
+          params.set("p", state.activePassword);
+        }
+        return params.toString();
+      }
+
+      function updateUrlHash(albumId, photoId, replace = false) {
+        const nextHash = buildHashString(albumId, photoId);
+        const currentHash = window.location.hash.startsWith("#")
+          ? window.location.hash.slice(1)
+          : "";
+        if (nextHash === currentHash) return;
+        const url = "#" + nextHash;
+        if (replace) {
+          history.replaceState(null, "", url);
+        } else {
+          window.location.hash = nextHash;
+        }
+      }
+
+      function findPhotoTarget(albumId, photoId) {
+        if (!state.albums.length) return { album: null, index: -1 };
+        let album = albumId ? state.albumById.get(albumId) : null;
+        if (!album && photoId) {
+          for (const a of state.albums) {
+            const idx = a.photos.findIndex((p) => p.id === photoId);
+            if (idx !== -1) {
+              album = a;
+              return { album, index: idx };
+            }
+          }
+        }
+        if (!album) album = state.albums[0];
+        const index = photoId ? album.photos.findIndex((p) => p.id === photoId) : -1;
+        return { album, index };
+      }
+
+      // ---------- Auth UI ----------
+      function setAuthBusy(busy) {
+        pwInput.classList.toggle("is-busy", busy);
+        pwInput.readOnly = busy;
+      }
+
+      function showAuthError(msg) {
+        pwInput.classList.remove("is-error");
+        authForm.classList.remove("shake");
+        void pwInput.offsetWidth;
+        pwInput.classList.add("is-error");
+        authForm.classList.add("shake");
+        authError.textContent = msg;
+        authError.classList.add("visible");
+      }
+
+      function clearAuthError() {
+        pwInput.classList.remove("is-error");
+        authError.textContent = "";
+        authError.classList.remove("visible");
+      }
+
+      function enterGallery() {
+        authView.hidden = true;
+        galleryView.hidden = false;
+        renderAlbumBar();
+
+        const hp = parseHashParams();
+        const targetA = hp.get("a") || state.pendingTarget.a;
+        const targetI = hp.get("i") || state.pendingTarget.i;
+        const { album, index } = findPhotoTarget(targetA, targetI);
+
+        if (album) {
+          selectAlbum(album.id, { syncHash: false });
+          if (index !== -1) {
+            openLightbox(index, { syncHash: false });
+            updateUrlHash(album.id, album.photos[index].id, true);
+          } else {
+            updateUrlHash(album.id, null, true);
+          }
+        }
+      }
+
+      authForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const pw = pwInput.value;
+        if (!pw || pwInput.readOnly) return;
+
+        clearAuthError();
+        setAuthBusy(true);
+        try {
+          await tryUnlock(pw);
+          pwInput.value = "";
+          enterGallery();
+        } catch (err) {
+          setAuthBusy(false);
+          const msg = err && err.message === "Wrong password"
+            ? "Incorrect password"
+            : "Unable to unlock";
+          showAuthError(msg);
+          pwInput.select();
+          pwInput.focus();
+        }
+      });
+
+      pwInput.addEventListener("input", () => {
+        if (pwInput.classList.contains("is-error")) {
+          clearAuthError();
+        }
+      });
+
+      // ---------- Gallery & Justified Layout ----------
+      function renderAlbumBar() {
+        albumBar.textContent = "";
+        for (const album of state.albums) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "album-tab";
+          btn.textContent = album.name;
+          btn.dataset.albumId = album.id;
+          btn.addEventListener("click", () => {
+            if (state.activeAlbumId === album.id) return;
+            selectAlbum(album.id, { syncHash: true });
+          });
+          albumBar.appendChild(btn);
+        }
+      }
+
+      function updateActiveAlbumTab() {
+        const tabs = albumBar.querySelectorAll(".album-tab");
+        for (const tab of tabs) {
+          const active = tab.dataset.albumId === state.activeAlbumId;
+          tab.classList.toggle("active", active);
+          if (active) {
+            tab.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+          }
+        }
+      }
+
+      function layoutGrid() {
+        const style = getComputedStyle(photoGrid);
+        const padLeft = parseFloat(style.paddingLeft) || 0;
+        const padRight = parseFloat(style.paddingRight) || 0;
+        const containerWidth = Math.floor(photoGrid.clientWidth - padLeft - padRight);
+        if (containerWidth <= 0) return;
+
+        const isMobile = window.innerWidth < 640;
+        const gap = isMobile ? 4 : 6;
+        const targetH = isMobile ? 155 : 260;
+        const tiles = photoGrid.children;
+        if (!tiles.length) return;
+
+        let row = [];
+        let rowAspectSum = 0;
+
+        for (let i = 0; i < tiles.length; i++) {
+          const tile = tiles[i];
+          const aspect = parseFloat(tile.dataset.aspect) || 1.5;
+          row.push({ tile, aspect });
+          rowAspectSum += aspect;
+
+          const availableW = containerWidth - gap * (row.length - 1);
+          const rowH = availableW / rowAspectSum;
+          const isLast = i === tiles.length - 1;
+
+          if (rowH <= targetH || isLast) {
+            const finalH = isLast && rowH > targetH * 1.45 ? targetH : rowH;
+            const roundedH = Math.max(40, Math.round(finalH));
+            let usedW = 0;
+
+            for (let j = 0; j < row.length; j++) {
+              const item = row[j];
+              let w;
+              if (!isLast && j === row.length - 1) {
+                w = Math.max(1, availableW - usedW);
+              } else {
+                w = Math.max(1, Math.round(finalH * item.aspect));
+                usedW += w;
+              }
+              item.tile.style.width = w + "px";
+              item.tile.style.height = roundedH + "px";
+            }
+
+            row = [];
+            rowAspectSum = 0;
+          }
+        }
+      }
+
+      const gridResizeObserver = new ResizeObserver(() => {
+        layoutGrid();
+      });
+      gridResizeObserver.observe(photoGrid);
+
+      function getThumbUrl(photo, album, signal) {
+        const cached = state.thumbUrls.get(photo.id);
+        if (cached) return Promise.resolve(cached);
+
+        const inflight = state.thumbInflight.get(photo.id);
+        if (inflight) return inflight;
+
+        const promise = (async () => {
+          const res = await fetch(
+            DATA_BASE + "/thumbs/" + encodeURIComponent(photo.id) + ".enc",
+            { signal }
+          );
+          if (!res.ok) throw new Error("Thumb fetch failed");
+          const buf = await res.arrayBuffer();
+          const plain = await decryptBuffer(buf, album.aesKey);
+          const blob = new Blob([plain], { type: "image/webp" });
+          const url = URL.createObjectURL(blob);
+          state.thumbUrls.set(photo.id, url);
+          return url;
+        })().finally(() => {
+          state.thumbInflight.delete(photo.id);
+        });
+
+        state.thumbInflight.set(photo.id, promise);
+        return promise;
+      }
+
+      function selectAlbum(albumId, { syncHash = true } = {}) {
+        const album = state.albumById.get(albumId) || state.albums[0];
+        if (!album) return;
+
+        state.activeAlbumId = album.id;
+        updateActiveAlbumTab();
+
+        if (state.albumAbort) {
+          state.albumAbort.abort();
+        }
+        state.albumAbort = new AbortController();
+        const signal = state.albumAbort.signal;
+
+        if (state.thumbObserver) {
+          state.thumbObserver.disconnect();
+        }
+
+        photoGrid.textContent = "";
+        const frag = document.createDocumentFragment();
+
+        state.thumbObserver = new IntersectionObserver(
+          (entries, obs) => {
+            for (const entry of entries) {
+              if (!entry.isIntersecting) continue;
+              const tile = entry.target;
+              obs.unobserve(tile);
+              const idx = Number(tile.dataset.index);
+              const photo = album.photos[idx];
+              const img = tile.firstElementChild;
+              if (!photo || !img) continue;
+
+              getThumbUrl(photo, album, signal)
+                .then((url) => {
+                  if (!img.isConnected) return;
+                  img.src = url;
+                  if (img.complete) {
+                    img.classList.add("loaded");
+                  } else {
+                    img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
+                  }
+                })
+                .catch(() => {
+                  // Aborted or failed; leave placeholder silently
+                });
+            }
+          },
+          { rootMargin: "320px 0px" }
+        );
+
+        album.photos.forEach((photo, index) => {
+          const tile = document.createElement("div");
+          tile.className = "photo-tile";
+          const aspect = photo.w && photo.h ? photo.w / photo.h : 1.5;
+          tile.dataset.aspect = String(aspect);
+          tile.dataset.index = String(index);
+          tile.style.aspectRatio = `${photo.w || 3} / ${photo.h || 2}`;
+
+          const img = document.createElement("img");
+          img.alt = "";
+          img.decoding = "async";
+
+          const cachedThumb = state.thumbUrls.get(photo.id);
+          if (cachedThumb) {
+            img.src = cachedThumb;
+            img.classList.add("loaded");
+          } else {
+            state.thumbObserver.observe(tile);
+          }
+
+          tile.appendChild(img);
+          tile.addEventListener("click", () => {
+            openLightbox(index, { syncHash: true });
+          });
+
+          frag.appendChild(tile);
+        });
+
+        photoGrid.appendChild(frag);
+        layoutGrid();
+        window.scrollTo(0, 0);
+
+        if (syncHash) {
+          updateUrlHash(album.id, null, false);
+        }
+      }
+
+      // ---------- Full-Res LRU Cache ----------
+      function touchFullCache(photoId) {
+        const entry = state.fullCache.get(photoId);
+        if (!entry) return null;
+        state.fullCache.delete(photoId);
+        state.fullCache.set(photoId, entry);
+        return entry;
+      }
+
+      function putFullCache(photoId, entry) {
+        if (state.fullCache.has(photoId)) {
+          state.fullCache.delete(photoId);
+        }
+        state.fullCache.set(photoId, entry);
+        while (state.fullCache.size > MAX_FULL_CACHE) {
+          const oldestKey = state.fullCache.keys().next().value;
+          const oldest = state.fullCache.get(oldestKey);
+          state.fullCache.delete(oldestKey);
+          if (oldest && oldest.url) {
+            URL.revokeObjectURL(oldest.url);
+          }
+        }
+      }
+
+      function getFullRes(photo, album) {
+        const cached = touchFullCache(photo.id);
+        if (cached) return Promise.resolve(cached);
+
+        const inflight = state.fullInflight.get(photo.id);
+        if (inflight) return inflight;
+
+        const promise = (async () => {
+          const res = await fetch(
+            DATA_BASE + "/full/" + encodeURIComponent(photo.id) + ".enc"
+          );
+          if (!res.ok) throw new Error("Full image fetch failed");
+          const buf = await res.arrayBuffer();
+          const plain = await decryptBuffer(buf, album.aesKey);
+          const mime = photo.mime || "application/octet-stream";
+          const blob = new Blob([plain], { type: mime });
+          const url = URL.createObjectURL(blob);
+          const entry = { url, blob, mime, name: photo.name || photo.id };
+          putFullCache(photo.id, entry);
+          return entry;
+        })().finally(() => {
+          state.fullInflight.delete(photo.id);
+        });
+
+        state.fullInflight.set(photo.id, promise);
+        return promise;
+      }
+
+      // ---------- Lightbox Zoom & Pan Engine ----------
+      const view = {
+        baseW: 0,
+        baseH: 0,
+        scale: 1,
+        tx: 0,
+        ty: 0,
+        aspect: 1.5
+      };
+
+      function computeBaseSize() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const aspect = view.aspect || 1.5;
+        if (vw / vh > aspect) {
+          view.baseH = vh;
+          view.baseW = vh * aspect;
+        } else {
+          view.baseW = vw;
+          view.baseH = vw / aspect;
+        }
+        lbMedia.style.width = view.baseW + "px";
+        lbMedia.style.height = view.baseH + "px";
+      }
+
+      function clampPan(tx, ty, scale) {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const scaledW = view.baseW * scale;
+        const scaledH = view.baseH * scale;
+        const maxTx = Math.max(0, (scaledW - vw) / 2);
+        const maxTy = Math.max(0, (scaledH - vh) / 2);
+        return {
+          tx: Math.max(-maxTx, Math.min(maxTx, tx)),
+          ty: Math.max(-maxTy, Math.min(maxTy, ty))
+        };
+      }
+
+      function applyTransform(animate = false) {
+        lbMedia.style.transition = animate ? "transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)" : "none";
+        lbMedia.style.transform =
+          `translate3d(calc(-50% + ${view.tx.toFixed(2)}px), calc(-50% + ${view.ty.toFixed(2)}px), 0) scale(${view.scale.toFixed(4)})`;
+
+        const zoomed = view.scale > 1.02;
+        lbStage.classList.toggle("can-pan", zoomed);
+        btnZoomReset.hidden = !zoomed;
+        btnZoomOut.disabled = view.scale <= MIN_ZOOM + 0.01;
+        btnZoomIn.disabled = view.scale >= MAX_ZOOM - 0.01;
+      }
+
+      function resetZoom(animate = false) {
+        view.scale = 1;
+        view.tx = 0;
+        view.ty = 0;
+        applyTransform(animate);
+      }
+
+      function zoomAt(targetScale, cx, cy, animate = false) {
+        const nextScale = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, targetScale));
+        if (nextScale <= 1.001) {
+          view.scale = 1;
+          view.tx = 0;
+          view.ty = 0;
+          applyTransform(animate);
+          return;
+        }
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const dx = cx - vw / 2;
+        const dy = cy - vh / 2;
+        const ratio = nextScale / view.scale;
+        const rawTx = dx - (dx - view.tx) * ratio;
+        const rawTy = dy - (dy - view.ty) * ratio;
+        const clamped = clampPan(rawTx, rawTy, nextScale);
+        view.scale = nextScale;
+        view.tx = clamped.tx;
+        view.ty = clamped.ty;
+        applyTransform(animate);
+      }
+
+      function toggleZoomAt(cx, cy) {
+        if (view.scale > 1.05) {
+          resetZoom(true);
+        } else {
+          zoomAt(2.5, cx, cy, true);
+        }
+      }
+
+      // ---------- Lightbox Open / Close / Navigate ----------
+      function getCurrentAlbum() {
+        return state.albumById.get(state.activeAlbumId) || null;
+      }
+
+      function updateNavButtons() {
+        const album = getCurrentAlbum();
+        const total = album ? album.photos.length : 0;
+        btnPrev.disabled = state.activePhotoIndex <= 0;
+        btnNext.disabled = state.activePhotoIndex < 0 || state.activePhotoIndex >= total - 1;
+      }
+
+      async function showCurrentPhoto() {
+        const album = getCurrentAlbum();
+        if (!album) return;
+        const photo = album.photos[state.activePhotoIndex];
+        if (!photo) return;
+
+        const reqId = ++state.lbReqId;
+        view.aspect = photo.w && photo.h ? photo.w / photo.h : 1.5;
+        computeBaseSize();
+        resetZoom(false);
+        updateNavButtons();
+
+        lbFull.classList.remove("ready");
+        lbFull.removeAttribute("src");
+        lbThumb.removeAttribute("src");
+
+        const cachedFull = touchFullCache(photo.id);
+        if (cachedFull) {
+          lbProgress.classList.remove("active");
+          lbFull.src = cachedFull.url;
+          lbFull.classList.add("ready");
+          return;
+        }
+
+        // Show already-decrypted thumbnail immediately if present
+        const cachedThumb = state.thumbUrls.get(photo.id);
+        if (cachedThumb) {
+          lbThumb.src = cachedThumb;
+        } else {
+          getThumbUrl(photo, album)
+            .then((thumbUrl) => {
+              if (state.lbReqId !== reqId) return;
+              if (!lbFull.classList.contains("ready")) {
+                lbThumb.src = thumbUrl;
+              }
+            })
+            .catch(() => {});
+        }
+
+        lbProgress.classList.add("active");
+        try {
+          const entry = await getFullRes(photo, album);
+          if (state.lbReqId !== reqId) return;
+
+          const preloader = new Image();
+          preloader.src = entry.url;
+          if (preloader.decode) {
+            await preloader.decode().catch(() => {});
+          }
+          if (state.lbReqId !== reqId) return;
+
+          if (preloader.naturalWidth && preloader.naturalHeight) {
+            const natAspect = preloader.naturalWidth / preloader.naturalHeight;
+            if (Math.abs(natAspect - view.aspect) > 0.01) {
+              view.aspect = natAspect;
+              computeBaseSize();
+              const clamped = clampPan(view.tx, view.ty, view.scale);
+              view.tx = clamped.tx;
+              view.ty = clamped.ty;
+              applyTransform(false);
+            }
+          }
+
+          lbFull.src = entry.url;
+          lbFull.classList.add("ready");
+        } catch {
+          // Ignore error silently if navigated away
+        } finally {
+          if (state.lbReqId === reqId) {
+            lbProgress.classList.remove("active");
+          }
+        }
+      }
+
+      function openLightbox(index, { syncHash = true, replaceHash = false } = {}) {
+        const album = getCurrentAlbum();
+        if (!album || index < 0 || index >= album.photos.length) return;
+
+        state.activePhotoIndex = index;
+        lightbox.hidden = false;
+        lightbox.classList.remove("chrome-hidden");
+        document.body.style.overflow = "hidden";
+
+        showCurrentPhoto();
+
+        if (syncHash) {
+          updateUrlHash(album.id, album.photos[index].id, replaceHash);
+        }
+      }
+
+      function closeLightbox({ syncHash = true } = {}) {
+        if (lightbox.hidden) return;
+        state.lbReqId++;
+        state.activePhotoIndex = -1;
+        lightbox.hidden = true;
+        lbProgress.classList.remove("active");
+        lbFull.removeAttribute("src");
+        lbThumb.removeAttribute("src");
+        document.body.style.overflow = "";
+
+        if (syncHash && state.activeAlbumId) {
+          updateUrlHash(state.activeAlbumId, null, false);
+        }
+      }
+
+      function stepPhoto(delta) {
+        const album = getCurrentAlbum();
+        if (!album) return;
+        const nextIndex = state.activePhotoIndex + delta;
+        if (nextIndex < 0 || nextIndex >= album.photos.length) return;
+        openLightbox(nextIndex, { syncHash: true, replaceHash: true });
+      }
+
+      function toggleChrome() {
+        lightbox.classList.toggle("chrome-hidden");
+      }
+
+      // ---------- Lightbox Controls & Keyboard ----------
+      btnClose.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closeLightbox({ syncHash: true });
+      });
+
+      btnPrev.addEventListener("click", (e) => {
+        e.stopPropagation();
+        stepPhoto(-1);
+      });
+
+      btnNext.addEventListener("click", (e) => {
+        e.stopPropagation();
+        stepPhoto(1);
+      });
+
+      btnZoomIn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        zoomAt(view.scale * 1.5, window.innerWidth / 2, window.innerHeight / 2, true);
+      });
+
+      btnZoomOut.addEventListener("click", (e) => {
+        e.stopPropagation();
+        zoomAt(view.scale / 1.5, window.innerWidth / 2, window.innerHeight / 2, true);
+      });
+
+      btnZoomReset.addEventListener("click", (e) => {
+        e.stopPropagation();
+        resetZoom(true);
+      });
+
+      btnDownload.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const album = getCurrentAlbum();
+        if (!album) return;
+        const photo = album.photos[state.activePhotoIndex];
+        if (!photo) return;
+
+        btnDownload.disabled = true;
+        lbProgress.classList.add("active");
+        try {
+          const entry = await getFullRes(photo, album);
+          const a = document.createElement("a");
+          a.href = entry.url;
+          a.download = entry.name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        } finally {
+          btnDownload.disabled = false;
+          if (lbFull.classList.contains("ready")) {
+            lbProgress.classList.remove("active");
+          }
+        }
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (lightbox.hidden) return;
+        switch (e.key) {
+          case "Escape":
+            e.preventDefault();
+            closeLightbox({ syncHash: true });
+            break;
+          case "ArrowLeft":
+            e.preventDefault();
+            stepPhoto(-1);
+            break;
+          case "ArrowRight":
+            e.preventDefault();
+            stepPhoto(1);
+            break;
+          case "+":
+          case "=":
+            e.preventDefault();
+            zoomAt(view.scale * 1.4, window.innerWidth / 2, window.innerHeight / 2, true);
+            break;
+          case "-":
+          case "_":
+            e.preventDefault();
+            zoomAt(view.scale / 1.4, window.innerWidth / 2, window.innerHeight / 2, true);
+            break;
+          case "0":
+            e.preventDefault();
+            resetZoom(true);
+            break;
+        }
+      });
+
+      window.addEventListener("resize", () => {
+        if (!lightbox.hidden) {
+          computeBaseSize();
+          const clamped = clampPan(view.tx, view.ty, view.scale);
+          view.tx = clamped.tx;
+          view.ty = clamped.ty;
+          applyTransform(false);
+        }
+      });
+
+      // ---------- Desktop Mouse & Wheel Zoom/Pan ----------
+      let mousePan = null;
+      let clickTimer = null;
+      let lastTouchEndAt = 0;
+
+      lbStage.addEventListener("wheel", (e) => {
+        if (lightbox.hidden) return;
+        e.preventDefault();
+        const factor = e.ctrlKey
+          ? Math.exp(-e.deltaY * 0.012)
+          : Math.exp(-e.deltaY * 0.0025);
+        zoomAt(view.scale * factor, e.clientX, e.clientY, false);
+      }, { passive: false });
+
+      lbStage.addEventListener("mousedown", (e) => {
+        if (e.button !== 0 || Date.now() - lastTouchEndAt < 500) return;
+        mousePan = {
+          startX: e.clientX,
+          startY: e.clientY,
+          startTx: view.tx,
+          startTy: view.ty,
+          moved: false
+        };
+        if (view.scale > 1.02) {
+          lbStage.classList.add("is-panning");
+        }
+      });
+
+      window.addEventListener("mousemove", (e) => {
+        if (!mousePan) return;
+        const dx = e.clientX - mousePan.startX;
+        const dy = e.clientY - mousePan.startY;
+        if (Math.hypot(dx, dy) > 4) {
+          mousePan.moved = true;
+        }
+        if (view.scale > 1.02 && mousePan.moved) {
+          const clamped = clampPan(mousePan.startTx + dx, mousePan.startTy + dy, view.scale);
+          view.tx = clamped.tx;
+          view.ty = clamped.ty;
+          applyTransform(false);
+        }
+      });
+
+      window.addEventListener("mouseup", () => {
+        if (!mousePan) return;
+        const wasMoved = mousePan.moved;
+        mousePan = null;
+        lbStage.classList.remove("is-panning");
+        if (!wasMoved) {
+          // Single-click toggle delayed slightly so dblclick cancels it cleanly
+          clearTimeout(clickTimer);
+          clickTimer = setTimeout(() => {
+            toggleChrome();
+          }, 220);
+        }
+      });
+
+      lbStage.addEventListener("dblclick", (e) => {
+        if (Date.now() - lastTouchEndAt < 500) return;
+        clearTimeout(clickTimer);
+        toggleZoomAt(e.clientX, e.clientY);
+      });
+
+      // ---------- Mobile Touch Gestures (Pinch, Pan, Swipe, Double-Tap) ----------
+      let touchState = null;
+      let lastTapTime = 0;
+      let lastTapPos = { x: 0, y: 0 };
+      let tapTimer = null;
+
+      function touchDist(t1, t2) {
+        return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+      }
+
+      function touchMid(t1, t2) {
+        return {
+          x: (t1.clientX + t2.clientX) / 2,
+          y: (t1.clientY + t2.clientY) / 2
+        };
+      }
+
+      lbStage.addEventListener("touchstart", (e) => {
+        if (lightbox.hidden) return;
+        if (e.touches.length === 2) {
+          clearTimeout(tapTimer);
+          const t1 = e.touches[0];
+          const t2 = e.touches[1];
+          touchState = {
+            mode: "pinch",
+            prevDist: touchDist(t1, t2),
+            prevMid: touchMid(t1, t2),
+            moved: true
+          };
+        } else if (e.touches.length === 1) {
+          const t = e.touches[0];
+          touchState = {
+            mode: view.scale > 1.02 ? "pan" : "swipe",
+            startX: t.clientX,
+            startY: t.clientY,
+            lastX: t.clientX,
+            lastY: t.clientY,
+            startTx: view.tx,
+            startTy: view.ty,
+            moved: false,
+            swiping: false
+          };
+        }
+      }, { passive: false });
+
+      lbStage.addEventListener("touchmove", (e) => {
+        if (!touchState || lightbox.hidden) return;
+        e.preventDefault();
+
+        if (e.touches.length === 2) {
+          const t1 = e.touches[0];
+          const t2 = e.touches[1];
+          const dist = touchDist(t1, t2);
+          const mid = touchMid(t1, t2);
+
+          if (touchState.mode !== "pinch") {
+            touchState = {
+              mode: "pinch",
+              prevDist: dist,
+              prevMid: mid,
+              moved: true
+            };
+            return;
+          }
+
+          const nextScale = Math.max(
+            MIN_ZOOM,
+            Math.min(MAX_ZOOM, view.scale * (dist / Math.max(1, touchState.prevDist)))
+          );
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const prevDx = touchState.prevMid.x - vw / 2;
+          const prevDy = touchState.prevMid.y - vh / 2;
+          const lx = (prevDx - view.tx) / view.scale;
+          const ly = (prevDy - view.ty) / view.scale;
+
+          const curDx = mid.x - vw / 2;
+          const curDy = mid.y - vh / 2;
+          const rawTx = curDx - lx * nextScale;
+          const rawTy = curDy - ly * nextScale;
+          const clamped = clampPan(rawTx, rawTy, nextScale);
+
+          view.scale = nextScale;
+          view.tx = nextScale <= 1.001 ? 0 : clamped.tx;
+          view.ty = nextScale <= 1.001 ? 0 : clamped.ty;
+          applyTransform(false);
+
+          touchState.prevDist = dist;
+          touchState.prevMid = mid;
+          return;
+        }
+
+        if (e.touches.length === 1 && touchState.mode !== "pinch") {
+          const t = e.touches[0];
+          const dx = t.clientX - touchState.startX;
+          const dy = t.clientY - touchState.startY;
+          touchState.lastX = t.clientX;
+          touchState.lastY = t.clientY;
+
+          if (Math.hypot(dx, dy) > 8) {
+            touchState.moved = true;
+          }
+
+          if (touchState.mode === "pan") {
+            const clamped = clampPan(touchState.startTx + dx, touchState.startTy + dy, view.scale);
+            view.tx = clamped.tx;
+            view.ty = clamped.ty;
+            applyTransform(false);
+          } else if (touchState.mode === "swipe") {
+            if (!touchState.swiping && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+              touchState.swiping = true;
+            }
+            if (touchState.swiping) {
+              view.tx = dx * 0.85;
+              view.ty = 0;
+              applyTransform(false);
+            }
+          }
+        }
+      }, { passive: false });
+
+      lbStage.addEventListener("touchend", (e) => {
+        if (!touchState || lightbox.hidden) return;
+        lastTouchEndAt = Date.now();
+
+        if (e.touches.length > 0) {
+          // If lifting one finger from a pinch, don't jump into pan/swipe
+          if (touchState.mode === "pinch" && e.touches.length === 1) {
+            touchState.mode = "post-pinch";
+            touchState.moved = true;
+          }
+          return;
+        }
+
+        const ended = touchState;
+        touchState = null;
+
+        if (ended.mode === "swipe" && ended.swiping) {
+          const dx = ended.lastX - ended.startX;
+          const album = getCurrentAlbum();
+          const canPrev = state.activePhotoIndex > 0;
+          const canNext = album && state.activePhotoIndex < album.photos.length - 1;
+
+          if (dx < -55 && canNext) {
+            stepPhoto(1);
+            return;
+          }
+          if (dx > 55 && canPrev) {
+            stepPhoto(-1);
+            return;
+          }
+          view.tx = 0;
+          view.ty = 0;
+          applyTransform(true);
+          return;
+        }
+
+        if (!ended.moved && ended.mode !== "pinch" && ended.mode !== "post-pinch") {
+          const now = Date.now();
+          const distFromLast = Math.hypot(ended.startX - lastTapPos.x, ended.startY - lastTapPos.y);
+          if (now - lastTapTime < 280 && distFromLast < 32) {
+            clearTimeout(tapTimer);
+            lastTapTime = 0;
+            toggleZoomAt(ended.startX, ended.startY);
+          } else {
+            lastTapTime = now;
+            lastTapPos = { x: ended.startX, y: ended.startY };
+            clearTimeout(tapTimer);
+            tapTimer = setTimeout(() => {
+              toggleChrome();
+            }, 260);
+          }
+        }
+      });
+
+      lbStage.addEventListener("touchcancel", () => {
+        if (!touchState) return;
+        const wasSwipe = touchState.mode === "swipe" && touchState.swiping;
+        touchState = null;
+        if (wasSwipe) {
+          view.tx = 0;
+          view.ty = 0;
+          applyTransform(true);
+        }
+      });
+
+      // Prevent Safari native gesture zoom while lightbox is open
+      document.addEventListener("gesturestart", (e) => {
+        if (!lightbox.hidden) e.preventDefault();
+      }, { passive: false });
+
+      // ---------- Hashchange Navigation ----------
+      window.addEventListener("hashchange", async () => {
+        const hp = parseHashParams();
+        const a = hp.get("a");
+        const i = hp.get("i");
+        const p = hp.get("p");
+
+        if (p) {
+          state.preservePassword = true;
+        }
+
+        if (!state.unlocked) {
+          state.pendingTarget = { a, i };
+          if (p) {
+            setAuthBusy(true);
+            try {
+              await tryUnlock(p);
+              enterGallery();
+            } catch {
+              setAuthBusy(false);
+            }
+          }
+          return;
+        }
+
+        const { album, index } = findPhotoTarget(a, i);
+        if (!album) return;
+
+        if (album.id !== state.activeAlbumId) {
+          selectAlbum(album.id, { syncHash: false });
+        }
+
+        if (index !== -1) {
+          if (lightbox.hidden || state.activePhotoIndex !== index) {
+            openLightbox(index, { syncHash: false });
+          }
+        } else if (!lightbox.hidden) {
+          closeLightbox({ syncHash: false });
+        }
+      });
+
+      // ---------- Initial Boot ----------
+      async function boot() {
+        fetchMeta().catch(() => {});
+
+        const hp = parseHashParams();
+        state.pendingTarget = {
+          a: hp.get("a"),
+          i: hp.get("i")
+        };
+
+        const urlPassword = hp.get("p") || searchParams.get("p");
+        let savedPassword = null;
+        try {
+          savedPassword = sessionStorage.getItem(SESSION_PW_KEY);
+        } catch {
+          savedPassword = null;
+        }
+
+        if (urlPassword) {
+          state.preservePassword = true;
+        }
+
+        const candidate = urlPassword || savedPassword;
+        if (candidate) {
+          try {
+            await tryUnlock(candidate);
+            enterGallery();
+            return;
+          } catch {
+            try {
+              sessionStorage.removeItem(SESSION_PW_KEY);
+            } catch {
+              // Ignore
+            }
+            authView.hidden = false;
+            setAuthBusy(false);
+            if (urlPassword) {
+              showAuthError("Incorrect password");
+            }
+          }
+        } else {
+          authView.hidden = false;
+        }
+
+        pwInput.focus();
+      }
+
+      boot();
+    })();
+  </script>
+</body>
+</html>
