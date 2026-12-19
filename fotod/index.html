@@ -1470,14 +1470,21 @@
         return true;
       }
 
-      async function showCurrentPhoto() {
+      async function showCurrentPhoto({ keepNeighbor = false } = {}) {
         const album = getCurrentAlbum();
         if (!album) return;
         const photo = album.photos[state.activePhotoIndex];
         if (!photo) return;
 
-        resetNeighbor();
+        if (!keepNeighbor) {
+          resetNeighbor();
+        }
         const reqId = ++state.lbReqId;
+        const clearHandoffNeighbor = () => {
+          if (keepNeighbor && state.lbReqId === reqId && !lbNeighbor.hidden) {
+            resetNeighbor();
+          }
+        };
         view.aspect = photo.w && photo.h ? photo.w / photo.h : 1.5;
         computeBaseSize();
         resetZoom(false);
@@ -1497,10 +1504,13 @@
         if (cachedThumb) {
           if (lbThumb.getAttribute("src") === cachedThumb && lbThumb.complete && lbThumb.naturalWidth) {
             lbThumb.classList.add("ready");
+            clearHandoffNeighbor();
           } else {
             lbThumb.classList.remove("ready");
             decodeAndRevealImage(lbThumb, cachedThumb, reqId, {
               shouldCancel: () => lbFull.classList.contains("ready")
+            }).then((ok) => {
+              if (ok) clearHandoffNeighbor();
             });
           }
         } else {
@@ -1508,10 +1518,13 @@
           lbThumb.removeAttribute("src");
           getThumbUrl(photo, album)
             .then((thumbUrl) => {
-              if (state.lbReqId !== reqId || lbFull.classList.contains("ready")) return;
+              if (state.lbReqId !== reqId || lbFull.classList.contains("ready")) return false;
               return decodeAndRevealImage(lbThumb, thumbUrl, reqId, {
                 shouldCancel: () => lbFull.classList.contains("ready")
               });
+            })
+            .then((ok) => {
+              if (ok) clearHandoffNeighbor();
             })
             .catch(() => {});
         }
@@ -1523,6 +1536,7 @@
           await decodeAndRevealImage(lbFull, cachedFull.url, reqId, {
             onBeforeReveal: syncNaturalAspect
           });
+          clearHandoffNeighbor();
           if (state.lbReqId === reqId && !lbInfo.hidden) renderInfoPanel();
           return;
         }
@@ -1538,27 +1552,32 @@
           await decodeAndRevealImage(lbFull, entry.url, reqId, {
             onBeforeReveal: syncNaturalAspect
           });
+          clearHandoffNeighbor();
           if (state.lbReqId === reqId && !lbInfo.hidden) renderInfoPanel();
         } catch {
           // Ignore error silently if navigated away
           if (state.lbReqId === reqId && !lbInfo.hidden) renderInfoPanel(true);
         } finally {
           if (state.lbReqId === reqId) {
+            clearHandoffNeighbor();
             lbProgress.classList.remove("active");
           }
         }
       }
 
-      function openLightbox(index, { syncHash = true, replaceHash = false } = {}) {
+      function openLightbox(index, { syncHash = true, replaceHash = false, keepNeighbor = false } = {}) {
         const album = getCurrentAlbum();
         if (!album || index < 0 || index >= album.photos.length) return;
 
+        const wasHidden = lightbox.hidden;
         state.activePhotoIndex = index;
         lightbox.hidden = false;
-        lightbox.classList.remove("chrome-hidden");
+        if (wasHidden) {
+          lightbox.classList.remove("chrome-hidden");
+        }
         document.body.style.overflow = "hidden";
 
-        showCurrentPhoto();
+        showCurrentPhoto({ keepNeighbor });
 
         if (syncHash) {
           updateUrlHash(album.id, album.photos[index].id, replaceHash);
@@ -1931,6 +1950,8 @@
             view.ty = 0;
             applyTransform(false);
           }
+        } else if (!lbNeighbor.hidden) {
+          resetNeighbor();
         }
         if (e.touches.length === 2) {
           clearTimeout(tapTimer);
@@ -2126,17 +2147,8 @@
               swipeAnimTimer = null;
               if (token !== swipeToken || lightbox.hidden) return;
               pendingCommitIndex = null;
-              const currentAlbum = getCurrentAlbum();
-              const nextPhoto = currentAlbum && currentAlbum.photos[nextIndex];
-              if (nextPhoto && lbNeighborImg.classList.contains("ready") && lbNeighborImg.naturalWidth) {
-                const readySrc = lbNeighborImg.getAttribute("src");
-                if (readySrc && readySrc === state.thumbUrls.get(nextPhoto.id)) {
-                  lbThumb.src = readySrc;
-                  lbThumb.classList.add("ready");
-                }
-              }
-              resetNeighbor();
-              openLightbox(nextIndex, { syncHash: true, replaceHash: true });
+              const keepNeighbor = !lbNeighbor.hidden && lbNeighborImg.classList.contains("ready") && Boolean(lbNeighborImg.naturalWidth);
+              openLightbox(nextIndex, { syncHash: true, replaceHash: true, keepNeighbor });
             }, 210);
             return;
           }
