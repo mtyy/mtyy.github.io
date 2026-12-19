@@ -646,7 +646,8 @@
 
       const MAX_FULL_CACHE = 5;
       const MIN_ZOOM = 1;
-      const MAX_ZOOM = 8;
+      const MIN_MAX_ZOOM = 12;
+      const MAX_ZOOM_CAP = 36;
       const SWIPE_GAP = 24;
 
       const state = {
@@ -1384,13 +1385,34 @@
         return { w: vw, h: vw / a };
       }
 
+      function getNaturalWidth() {
+        if (lbFull.classList.contains("ready") && lbFull.naturalWidth) {
+          return lbFull.naturalWidth;
+        }
+        const album = getCurrentAlbum();
+        const photo = album && album.photos[state.activePhotoIndex];
+        return (photo && photo.w) || 0;
+      }
+
+      function getMaxZoom() {
+        const natW = getNaturalWidth();
+        if (!natW || !view.baseW) return MIN_MAX_ZOOM;
+        return Math.max(MIN_MAX_ZOOM, Math.min(MAX_ZOOM_CAP, (natW / view.baseW) * 6));
+      }
+
+      function getTargetBakedScale(scale) {
+        const natW = getNaturalWidth();
+        const cap = natW && view.baseW ? Math.max(2, (natW * 1.5) / view.baseW) : MIN_MAX_ZOOM;
+        return Math.max(1, Math.min(scale, cap));
+      }
+
       function computeBaseSize() {
         clearTimeout(bakeZoomTimer);
         bakeZoomTimer = null;
         const size = fitToViewport(view.aspect);
         view.baseW = size.w;
         view.baseH = size.h;
-        view.bakedScale = Math.max(1, view.scale);
+        view.bakedScale = getTargetBakedScale(view.scale);
         lbMedia.style.width = (view.baseW * view.bakedScale) + "px";
         lbMedia.style.height = (view.baseH * view.bakedScale) + "px";
       }
@@ -1411,14 +1433,15 @@
       function bakeZoomScale() {
         bakeZoomTimer = null;
         if (lightbox.hidden) return;
-        const target = Math.max(1, view.scale);
+        const target = getTargetBakedScale(view.scale);
         if (Math.abs(target - view.bakedScale) < 0.001) return;
         view.bakedScale = target;
+        const relScale = view.scale / target;
         lbMedia.style.transition = "none";
         lbMedia.style.width = (view.baseW * view.bakedScale) + "px";
         lbMedia.style.height = (view.baseH * view.bakedScale) + "px";
         lbMedia.style.transform =
-          `translate3d(calc(-50% + ${view.tx.toFixed(2)}px), calc(-50% + ${view.ty.toFixed(2)}px), 0) scale(1)`;
+          `translate3d(calc(-50% + ${view.tx.toFixed(2)}px), calc(-50% + ${view.ty.toFixed(2)}px), 0) scale(${relScale.toFixed(4)})`;
       }
 
       function applyTransform(animate = false) {
@@ -1429,15 +1452,16 @@
         lbMedia.style.transform =
           `translate3d(calc(-50% + ${view.tx.toFixed(2)}px), calc(-50% + ${view.ty.toFixed(2)}px), 0) scale(${relScale.toFixed(4)})`;
 
-        if (Math.abs(view.scale - view.bakedScale) >= 0.001) {
+        if (Math.abs(getTargetBakedScale(view.scale) - view.bakedScale) >= 0.001) {
           bakeZoomTimer = setTimeout(bakeZoomScale, animate ? 220 : 120);
         }
 
+        const maxZoom = getMaxZoom();
         const zoomed = view.scale > 1.02;
         lbStage.classList.toggle("can-pan", zoomed);
         btnZoomReset.hidden = view.scale <= 1.001;
         btnZoomOut.disabled = view.scale <= MIN_ZOOM + 0.01;
-        btnZoomIn.disabled = view.scale >= MAX_ZOOM - 0.01;
+        btnZoomIn.disabled = view.scale >= maxZoom - 0.01;
       }
 
       function resetZoom(animate = false) {
@@ -1453,7 +1477,7 @@
       }
 
       function zoomAt(targetScale, cx, cy, animate = false) {
-        const nextScale = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, targetScale));
+        const nextScale = Math.max(MIN_ZOOM, Math.min(getMaxZoom(), targetScale));
         if (nextScale <= 1.001) {
           view.scale = 1;
           view.tx = 0;
@@ -2100,7 +2124,7 @@
 
           const nextScale = Math.max(
             MIN_ZOOM,
-            Math.min(MAX_ZOOM, view.scale * (dist / Math.max(1, touchState.prevDist)))
+            Math.min(getMaxZoom(), view.scale * (dist / Math.max(1, touchState.prevDist)))
           );
           const vw = window.innerWidth;
           const vh = window.innerHeight;
