@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#000000">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title></title>
   <style>
     *, *::before, *::after {
@@ -294,7 +298,8 @@
       cursor: grabbing;
     }
 
-    .lb-media {
+    .lb-media,
+    .lb-neighbor {
       position: absolute;
       left: 50%;
       top: 50%;
@@ -303,7 +308,12 @@
       pointer-events: none;
     }
 
-    .lb-media img {
+    .lb-neighbor[hidden] {
+      display: none;
+    }
+
+    .lb-media img,
+    .lb-img-neighbor {
       position: absolute;
       inset: 0;
       width: 100%;
@@ -314,12 +324,14 @@
       user-select: none;
     }
 
-    .lb-img-thumb {
+    .lb-img-thumb,
+    .lb-img-neighbor {
       opacity: 0;
       visibility: hidden;
     }
 
-    .lb-img-thumb.ready {
+    .lb-img-thumb.ready,
+    .lb-img-neighbor.ready {
       opacity: 1;
       visibility: visible;
     }
@@ -576,11 +588,14 @@
         <img class="lb-img-thumb" id="lb-thumb" alt="">
         <img class="lb-img-full" id="lb-full" alt="">
       </div>
+      <div class="lb-neighbor" id="lb-neighbor" hidden>
+        <img class="lb-img-neighbor" id="lb-neighbor-img" alt="">
+      </div>
     </div>
 
     <div class="lb-topbar lb-chrome">
       <button class="lb-btn" id="btn-zoom-reset" type="button" aria-label="Reset zoom" hidden>
-        <svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/></svg>
       </button>
       <div class="lb-zoom-pill" role="group" aria-label="Zoom controls">
         <button class="lb-pill-btn" id="btn-zoom-out" type="button" aria-label="Zoom out">
@@ -595,6 +610,9 @@
       </button>
       <button class="lb-btn" id="btn-info" type="button" aria-label="Photo info" aria-pressed="false" aria-controls="lb-info">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><path d="M12 8h.01"/></svg>
+      </button>
+      <button class="lb-btn" id="btn-fullscreen" type="button" aria-label="Enter fullscreen" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
       </button>
       <button class="lb-btn" id="btn-close" type="button" aria-label="Close">
         <svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
@@ -626,6 +644,7 @@
       const MAX_FULL_CACHE = 5;
       const MIN_ZOOM = 1;
       const MAX_ZOOM = 8;
+      const SWIPE_GAP = 24;
 
       const state = {
         metaPromise: null,
@@ -662,12 +681,15 @@
       const lbMedia = document.getElementById("lb-media");
       const lbThumb = document.getElementById("lb-thumb");
       const lbFull = document.getElementById("lb-full");
+      const lbNeighbor = document.getElementById("lb-neighbor");
+      const lbNeighborImg = document.getElementById("lb-neighbor-img");
 
       const btnZoomOut = document.getElementById("btn-zoom-out");
       const btnZoomReset = document.getElementById("btn-zoom-reset");
       const btnZoomIn = document.getElementById("btn-zoom-in");
       const btnDownload = document.getElementById("btn-download");
       const btnInfo = document.getElementById("btn-info");
+      const btnFullscreen = document.getElementById("btn-fullscreen");
       const btnClose = document.getElementById("btn-close");
       const btnPrev = document.getElementById("btn-prev");
       const btnNext = document.getElementById("btn-next");
@@ -1318,17 +1340,20 @@
         aspect: 1.5
       };
 
-      function computeBaseSize() {
+      function fitToViewport(aspect) {
         const vw = window.innerWidth;
         const vh = window.innerHeight;
-        const aspect = view.aspect || 1.5;
-        if (vw / vh > aspect) {
-          view.baseH = vh;
-          view.baseW = vh * aspect;
-        } else {
-          view.baseW = vw;
-          view.baseH = vw / aspect;
+        const a = aspect || 1.5;
+        if (vw / vh > a) {
+          return { w: vh * a, h: vh };
         }
+        return { w: vw, h: vw / a };
+      }
+
+      function computeBaseSize() {
+        const size = fitToViewport(view.aspect);
+        view.baseW = size.w;
+        view.baseH = size.h;
         lbMedia.style.width = view.baseW + "px";
         lbMedia.style.height = view.baseH + "px";
       }
@@ -1451,11 +1476,19 @@
         const photo = album.photos[state.activePhotoIndex];
         if (!photo) return;
 
+        resetNeighbor();
         const reqId = ++state.lbReqId;
         view.aspect = photo.w && photo.h ? photo.w / photo.h : 1.5;
         computeBaseSize();
         resetZoom(false);
         updateNavButtons();
+
+        for (const offset of [-1, 1]) {
+          const adjPhoto = album.photos[state.activePhotoIndex + offset];
+          if (adjPhoto && !state.thumbUrls.has(adjPhoto.id)) {
+            getThumbUrl(adjPhoto, album).catch(() => {});
+          }
+        }
 
         lbFull.classList.remove("ready");
         lbFull.removeAttribute("src");
@@ -1534,6 +1567,8 @@
 
       function closeLightbox({ syncHash = true } = {}) {
         if (lightbox.hidden) return;
+        resetNeighbor();
+        touchState = null;
         state.lbReqId++;
         state.activePhotoIndex = -1;
         setInfoOpen(false);
@@ -1593,10 +1628,77 @@
         resetZoom(true);
       });
 
+      const rootEl = document.documentElement;
+      const canFullscreen = Boolean(
+        (document.fullscreenEnabled || document.webkitFullscreenEnabled) &&
+        (rootEl.requestFullscreen || rootEl.webkitRequestFullscreen)
+      );
+      btnFullscreen.hidden = !canFullscreen;
+
+      function isFullscreen() {
+        return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      }
+
+      function syncFullscreenButton() {
+        if (!canFullscreen) return;
+        const active = isFullscreen();
+        btnFullscreen.classList.toggle("active", active);
+        btnFullscreen.setAttribute("aria-pressed", String(active));
+        btnFullscreen.setAttribute("aria-label", active ? "Exit fullscreen" : "Enter fullscreen");
+        const svg = btnFullscreen.querySelector("svg");
+        if (svg) {
+          svg.innerHTML = active
+            ? '<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>'
+            : '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>';
+        }
+      }
+
+      async function toggleFullscreen() {
+        if (!canFullscreen) return;
+        try {
+          if (isFullscreen()) {
+            if (document.exitFullscreen) {
+              await document.exitFullscreen();
+            } else if (document.webkitExitFullscreen) {
+              document.webkitExitFullscreen();
+            }
+          } else {
+            if (rootEl.requestFullscreen) {
+              await rootEl.requestFullscreen();
+            } else if (rootEl.webkitRequestFullscreen) {
+              rootEl.webkitRequestFullscreen();
+            }
+          }
+        } catch {
+          // Ignore fullscreen errors
+        }
+      }
+
+      syncFullscreenButton();
+
       btnInfo.addEventListener("click", (e) => {
         e.stopPropagation();
         setInfoOpen(lbInfo.hidden);
       });
+
+      btnFullscreen.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleFullscreen();
+      });
+
+      function handleFullscreenChange() {
+        syncFullscreenButton();
+        if (!lightbox.hidden) {
+          computeBaseSize();
+          const clamped = clampPan(view.tx, view.ty, view.scale);
+          view.tx = clamped.tx;
+          view.ty = clamped.ty;
+          applyTransform(false);
+        }
+      }
+
+      document.addEventListener("fullscreenchange", handleFullscreenChange);
+      document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
 
       btnDownload.addEventListener("click", async (e) => {
         e.stopPropagation();
@@ -1641,6 +1743,13 @@
               setInfoOpen(lbInfo.hidden);
             }
             break;
+          case "f":
+          case "F":
+            if (canFullscreen && !e.metaKey && !e.ctrlKey && !e.altKey) {
+              e.preventDefault();
+              toggleFullscreen();
+            }
+            break;
           case "ArrowLeft":
             e.preventDefault();
             stepPhoto(-1);
@@ -1668,6 +1777,7 @@
 
       window.addEventListener("resize", () => {
         if (!lightbox.hidden) {
+          resetNeighbor();
           computeBaseSize();
           const clamped = clampPan(view.tx, view.ty, view.scale);
           view.tx = clamped.tx;
@@ -1748,6 +1858,54 @@
       let lastTapTime = 0;
       let lastTapPos = { x: 0, y: 0 };
       let tapTimer = null;
+      let swipeAnimTimer = null;
+      let swipeToken = 0;
+      let neighborReqId = 0;
+      let pendingCommitIndex = null;
+
+      function resetNeighbor() {
+        clearTimeout(swipeAnimTimer);
+        swipeAnimTimer = null;
+        pendingCommitIndex = null;
+        swipeToken++;
+        neighborReqId++;
+        lbNeighbor.hidden = true;
+        lbNeighbor.style.transition = "none";
+        lbNeighbor.style.transform = "";
+        lbNeighborImg.classList.remove("ready");
+        lbNeighborImg.removeAttribute("src");
+      }
+
+      function prepareNeighbor(adj, album) {
+        const nReq = ++neighborReqId;
+        const reqId = state.lbReqId;
+        const size = fitToViewport(adj.w && adj.h ? adj.w / adj.h : 1.5);
+        lbNeighbor.style.width = size.w + "px";
+        lbNeighbor.style.height = size.h + "px";
+        lbNeighbor.hidden = false;
+
+        const cachedFull = state.fullCache.get(adj.id);
+        const url = (cachedFull && cachedFull.url) || state.thumbUrls.get(adj.id);
+        const shouldCancel = () => nReq !== neighborReqId || lbNeighbor.hidden;
+
+        if (url) {
+          if (lbNeighborImg.getAttribute("src") === url && lbNeighborImg.complete && lbNeighborImg.naturalWidth) {
+            lbNeighborImg.classList.add("ready");
+          } else {
+            lbNeighborImg.classList.remove("ready");
+            decodeAndRevealImage(lbNeighborImg, url, reqId, { shouldCancel });
+          }
+        } else {
+          lbNeighborImg.classList.remove("ready");
+          lbNeighborImg.removeAttribute("src");
+          getThumbUrl(adj, album)
+            .then((thumbUrl) => {
+              if (nReq !== neighborReqId || lbNeighbor.hidden || state.lbReqId !== reqId) return;
+              return decodeAndRevealImage(lbNeighborImg, thumbUrl, reqId, { shouldCancel });
+            })
+            .catch(() => {});
+        }
+      }
 
       function touchDist(t1, t2) {
         return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
@@ -1762,8 +1920,26 @@
 
       lbStage.addEventListener("touchstart", (e) => {
         if (lightbox.hidden) return;
+        if (swipeAnimTimer) {
+          if (pendingCommitIndex !== null) {
+            const idx = pendingCommitIndex;
+            resetNeighbor();
+            openLightbox(idx, { syncHash: true, replaceHash: true });
+          } else {
+            resetNeighbor();
+            view.tx = 0;
+            view.ty = 0;
+            applyTransform(false);
+          }
+        }
         if (e.touches.length === 2) {
           clearTimeout(tapTimer);
+          resetNeighbor();
+          if (view.scale <= 1.02) {
+            view.tx = 0;
+            view.ty = 0;
+            applyTransform(false);
+          }
           const t1 = e.touches[0];
           const t2 = e.touches[1];
           touchState = {
@@ -1782,8 +1958,11 @@
             lastY: t.clientY,
             startTx: view.tx,
             startTy: view.ty,
+            startAt: Date.now(),
             moved: false,
-            swiping: false
+            swiping: false,
+            swipeDir: 0,
+            neighborDir: 0
           };
         }
       }, { passive: false });
@@ -1799,6 +1978,12 @@
           const mid = touchMid(t1, t2);
 
           if (touchState.mode !== "pinch") {
+            if (touchState.swiping) {
+              resetNeighbor();
+              view.tx = 0;
+              view.ty = 0;
+              applyTransform(false);
+            }
             touchState = {
               mode: "pinch",
               prevDist: dist,
@@ -1856,9 +2041,37 @@
               touchState.swiping = true;
             }
             if (touchState.swiping) {
-              view.tx = dx * 0.85;
-              view.ty = 0;
-              applyTransform(false);
+              const desiredDir = dx > 0 ? -1 : (dx < 0 ? 1 : 0);
+              touchState.swipeDir = desiredDir;
+              const album = getCurrentAlbum();
+              const targetIdx = state.activePhotoIndex + desiredDir;
+              const adj = desiredDir !== 0 && album && targetIdx >= 0 && targetIdx < album.photos.length
+                ? album.photos[targetIdx]
+                : null;
+
+              if (adj) {
+                if (touchState.neighborDir !== desiredDir) {
+                  touchState.neighborDir = desiredDir;
+                  prepareNeighbor(adj, album);
+                }
+                view.tx = dx;
+                view.ty = 0;
+                applyTransform(false);
+                lbNeighbor.style.transition = "none";
+                lbNeighbor.style.transform =
+                  `translate3d(calc(-50% + ${(dx + desiredDir * (window.innerWidth + SWIPE_GAP)).toFixed(2)}px), -50%, 0)`;
+              } else {
+                if (touchState.neighborDir !== 0 || !lbNeighbor.hidden) {
+                  touchState.neighborDir = 0;
+                  neighborReqId++;
+                  lbNeighbor.hidden = true;
+                  lbNeighborImg.classList.remove("ready");
+                  lbNeighborImg.removeAttribute("src");
+                }
+                view.tx = dx * 0.3;
+                view.ty = 0;
+                applyTransform(false);
+              }
             }
           }
         }
@@ -1882,21 +2095,69 @@
 
         if (ended.mode === "swipe" && ended.swiping) {
           const dx = ended.lastX - ended.startX;
+          const elapsed = Math.max(1, Date.now() - ended.startAt);
+          const vw = window.innerWidth;
+          const threshold = Math.min(80, vw * 0.22);
           const album = getCurrentAlbum();
           const canPrev = state.activePhotoIndex > 0;
           const canNext = album && state.activePhotoIndex < album.photos.length - 1;
 
-          if (dx < -55 && canNext) {
-            stepPhoto(1);
+          let dir = 0;
+          if ((dx < -threshold || (dx < -35 && elapsed < 220)) && canNext) {
+            dir = 1;
+          } else if ((dx > threshold || (dx > 35 && elapsed < 220)) && canPrev) {
+            dir = -1;
+          }
+
+          if (dir !== 0) {
+            view.tx = -dir * (vw + SWIPE_GAP);
+            view.ty = 0;
+            applyTransform(true);
+            if (!lbNeighbor.hidden) {
+              lbNeighbor.style.transition = "transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+              lbNeighbor.style.transform = "translate3d(-50%, -50%, 0)";
+            }
+
+            const nextIndex = state.activePhotoIndex + dir;
+            const token = ++swipeToken;
+            pendingCommitIndex = nextIndex;
+            clearTimeout(swipeAnimTimer);
+            swipeAnimTimer = setTimeout(() => {
+              swipeAnimTimer = null;
+              if (token !== swipeToken || lightbox.hidden) return;
+              pendingCommitIndex = null;
+              const currentAlbum = getCurrentAlbum();
+              const nextPhoto = currentAlbum && currentAlbum.photos[nextIndex];
+              if (nextPhoto && lbNeighborImg.classList.contains("ready") && lbNeighborImg.naturalWidth) {
+                const readySrc = lbNeighborImg.getAttribute("src");
+                if (readySrc && readySrc === state.thumbUrls.get(nextPhoto.id)) {
+                  lbThumb.src = readySrc;
+                  lbThumb.classList.add("ready");
+                }
+              }
+              resetNeighbor();
+              openLightbox(nextIndex, { syncHash: true, replaceHash: true });
+            }, 210);
             return;
           }
-          if (dx > 55 && canPrev) {
-            stepPhoto(-1);
-            return;
-          }
+
           view.tx = 0;
           view.ty = 0;
           applyTransform(true);
+          if (!lbNeighbor.hidden && ended.neighborDir) {
+            lbNeighbor.style.transition = "transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+            lbNeighbor.style.transform =
+              `translate3d(calc(-50% + ${(ended.neighborDir * (vw + SWIPE_GAP)).toFixed(2)}px), -50%, 0)`;
+            const token = ++swipeToken;
+            clearTimeout(swipeAnimTimer);
+            swipeAnimTimer = setTimeout(() => {
+              swipeAnimTimer = null;
+              if (token !== swipeToken) return;
+              resetNeighbor();
+            }, 210);
+          } else {
+            resetNeighbor();
+          }
           return;
         }
 
@@ -1930,6 +2191,7 @@
           view.tx = 0;
           view.ty = 0;
           applyTransform(true);
+          resetNeighbor();
         }
       });
 
